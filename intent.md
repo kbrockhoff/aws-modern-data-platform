@@ -145,7 +145,9 @@ author can afford to run often.
   synced to Identity Center, with permission sets in the organization root
   account and one synthetic persona user each. They are declared in
   [identity/prerequisites.yaml](identity/prerequisites.yaml) and created
-  outside this repository.
+  outside this repository. AWS session tags (`Tenant`, `Region`, `Persona`)
+  are passed from Entra ID for attribute-based access control, set up as in
+  [identity/session-tags.md](identity/session-tags.md).
 
 ### 6b. Tenants
 

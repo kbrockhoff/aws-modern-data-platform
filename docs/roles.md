@@ -42,6 +42,7 @@ Descriptions are paraphrased; check the AICPA text before quoting.
 | Change approval with one maintainer | **GitHub environment gate plus a compensating control.** The apply and destroy workflows run in protected environments with a required reviewer; branch protection allows no admin bypass. Self-approval is recorded in the risk register (section 8). |
 | Who sets LF-tags on tenant tables | **The tenant deployer only**, from the ODCS specs and Cedar policies, through a reviewed PR. Stewards approve the PR but hold no tagging rights. |
 | Audit logging | **In bootstrap.** A management-events CloudTrail trail with log file integrity validation, and its log bucket, live in the bootstrap stack and survive every destroy. |
+| Session tags (ABAC) | `Tenant`, `Region` and `Persona` session tags sent from Entra ID as SAML claims, used in permission set policies as defense in depth around Lake Formation. See [identity/session-tags.md](../identity/session-tags.md). |
 | Identity Center to Lake Formation bridge | Each human role gets its own permission set, per tenant for tenant roles (`mdp-<tenant>-<role>`). The lakehouse module receives the resulting `AWSReservedSSO_*` role ARNs as its tenant principals, so no extra IAM roles are needed. Trusted identity propagation records the individual user in CloudTrail where the service supports it (Unified Studio, Athena through Unified Studio, Redshift). |
 
 ## 3. Separation-of-Duties Rules
@@ -124,6 +125,13 @@ permission set.
   synced by SCIM; permission sets and account assignments in the
   organization root account. Groups are the unit of assignment and review.
   None of these are created by this repository.
+- **AWS session tags:** Entra ID sends `Tenant`, `Region` and `Persona` as
+  SAML `AccessControl:` claims. Permission set policies compare
+  `aws:PrincipalTag/Tenant` and `Region` with the same resource tags on
+  IAM-level tenant resources (Athena workgroups, results locations,
+  secrets), and deny sessions without a `Tenant` tag. This is defense in
+  depth; Lake Formation grants remain the data control. Setup:
+  [identity/session-tags.md](../identity/session-tags.md).
 - **IAM:** machine roles; GitHub OIDC trust conditions scoped by repository
   and environment; permissions boundaries on every role that can create
   roles.

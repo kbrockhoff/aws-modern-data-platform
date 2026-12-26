@@ -8,6 +8,7 @@
 # set>_* roles in the data platform account and fails if one is missing.
 #
 # Roles, rules and rationale: docs/roles.md.
+# AWS session tag (ABAC) setup: identity/session-tags.md.
 #
 # Email addresses use plus-addressing on one mailbox: <local>+<persona>@<domain>.
 # The real mailbox is never committed; supply it when creating the users.
@@ -91,18 +92,39 @@ tenants:
 
 # One synthetic user per group.
 synthetic_users:
-  - { persona: platform.admin,     groups: [mdp-PlatformAdmin] }
-  - { persona: security.admin,     groups: [mdp-SecurityAdmin] }
-  - { persona: log.admin,          groups: [mdp-LogAdmin] }
-  - { persona: auditor,            groups: [mdp-Auditor] }
-  - { persona: domain.owner,       groups: [mdp-DomainOwner] }
-  - { persona: c360.owner,         groups: [mdp-c360-data-owner] }
-  - { persona: c360.steward,       groups: [mdp-c360-steward] }
-  - { persona: c360.engineer,      groups: [mdp-c360-data-engineer] }
-  - { persona: c360.analyst.us,    groups: [mdp-c360-analyst-us] }
-  - { persona: c360.analyst.eu,    groups: [mdp-c360-analyst-eu] }
-  - { persona: c360.pii.analyst,   groups: [mdp-c360-pii-analyst] }
-  - { persona: c360.privacy,       groups: [mdp-c360-privacy-ops] }
+  - { persona: platform.admin,   groups: [mdp-PlatformAdmin],      tags: { Tenant: platform, Region: all, Persona: platform-admin } }
+  - { persona: security.admin,   groups: [mdp-SecurityAdmin],      tags: { Tenant: platform, Region: all, Persona: security-admin } }
+  - { persona: log.admin,        groups: [mdp-LogAdmin],           tags: { Tenant: platform, Region: all, Persona: log-admin } }
+  - { persona: auditor,          groups: [mdp-Auditor],            tags: { Tenant: platform, Region: all, Persona: auditor } }
+  - { persona: domain.owner,     groups: [mdp-DomainOwner],        tags: { Tenant: platform, Region: all, Persona: domain-owner } }
+  - { persona: c360.owner,       groups: [mdp-c360-data-owner],    tags: { Tenant: c360, Region: all, Persona: data-owner } }
+  - { persona: c360.steward,     groups: [mdp-c360-steward],       tags: { Tenant: c360, Region: all, Persona: steward } }
+  - { persona: c360.engineer,    groups: [mdp-c360-data-engineer], tags: { Tenant: c360, Region: all, Persona: data-engineer } }
+  - { persona: c360.analyst.us,  groups: [mdp-c360-analyst-us],    tags: { Tenant: c360, Region: us,  Persona: analyst } }
+  - { persona: c360.analyst.eu,  groups: [mdp-c360-analyst-eu],    tags: { Tenant: c360, Region: eu,  Persona: analyst } }
+  - { persona: c360.pii.analyst, groups: [mdp-c360-pii-analyst],   tags: { Tenant: c360, Region: all, Persona: pii-analyst } }
+  - { persona: c360.privacy,     groups: [mdp-c360-privacy-ops],   tags: { Tenant: c360, Region: all, Persona: privacy-ops } }
+
+# AWS session tags (attribute-based access control). Each tag is sent by
+# Entra ID as a SAML claim named
+#   https://aws.amazon.com/SAML/Attributes/AccessControl:<key>
+# from the Entra user attribute below, and reaches permission set policies
+# as aws:PrincipalTag/<key>. Values are single-valued (Identity Center does
+# not support multi-value session tags). Setup: identity/session-tags.md.
+session_tags:
+  - key: Tenant
+    entra_source: user.extensionattribute1
+    values: [platform, "{tenant}"]
+    matches_resource_tag: Tenant
+  - key: Region
+    entra_source: user.extensionattribute2
+    values: [all, "{region}"]
+    matches_resource_tag: Region
+  - key: Persona
+    entra_source: user.extensionattribute3
+    values: [platform-admin, security-admin, log-admin, auditor, domain-owner,
+             data-owner, steward, data-engineer, analyst, pii-analyst, privacy-ops]
+    matches_resource_tag: null   # used in conditions and CloudTrail, not matched to resources
 
 # Not an Identity Center object: BreakGlass is an IAM role created by
 # bootstrap in the data platform account, so it works if federation fails.
