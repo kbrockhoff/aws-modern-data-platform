@@ -139,7 +139,13 @@ author can afford to run often.
 - **Analyst workspace:** `terraform-aws-sagemaker-unified-studio` domain with
   Identity Center sign-in (us-east-1), connected to the lakehouse and to the
   Redshift Serverless workgroup.
-- **Personas:** Identity Center users and groups for each persona above.
+- **Roles and personas:** every platform and tenant role, and the
+  separation-of-duties rules between them, are defined in the SOC 2 role
+  catalog, [docs/roles.md](docs/roles.md). Human roles are Entra ID groups
+  synced to Identity Center, with permission sets in the organization root
+  account and one synthetic persona user each. They are declared in
+  [identity/prerequisites.yaml](identity/prerequisites.yaml) and created
+  outside this repository.
 
 ### 6b. Tenants
 
@@ -147,8 +153,13 @@ author can afford to run often.
   specs, Cedar policies, dbt project, synthetic data generator and its own
   Terraform stack.
 - The tenant stack uses the lakehouse `modules/tenant` and the Unified Studio
-  project submodule. It is deployed by the tenant pipeline role, which cannot
-  change platform resources.
+  project submodule. It is deployed by the tenant deployer role, which cannot
+  change platform resources and is the only principal that applies the
+  tenant's LF-tags, from its specs.
+- Each tenant gets the per-tenant roles in [docs/roles.md](docs/roles.md)
+  section 6 (data owner, steward, data engineer, analyst, PII analyst,
+  privacy operations), with analysts split into one role per region
+  (Customer 360: US and EU).
 
 ### 6c. Customer 360 tenant
 
@@ -196,7 +207,16 @@ Candidate bootstrap resources:
 - The Terraform state bucket (SSE-S3 encryption, so no KMS key cost),
   holding the bootstrap state and the platform and tenant state under
   separate keys.
-- Identity Center groups for the personas, and their user assignments.
+- Lookups (not creation) of the `AWSReservedSSO_*` roles for every
+  permission set in [identity/prerequisites.yaml](identity/prerequisites.yaml),
+  failing if one is missing.
+- The BreakGlass IAM role, which works even if federation fails.
+- The audit trail: a management-events CloudTrail trail with log file
+  integrity validation, and its log bucket (SSE-S3, deny rules for all but
+  LogAdmin and BreakGlass, Object Lock in governance mode), so the evidence
+  of every apply and destroy survives.
+- EventBridge alert rules on IAM, Identity Center, Lake Formation admin and
+  CloudTrail changes, and on BreakGlass use.
 - AWS Budget and its alerts (the safety net for a forgotten environment,
   so it must outlive every destroy).
 
@@ -289,9 +309,14 @@ and alarms off, KMS deletion window 7 days. On top of that:
   pinned versions, run from GitHub Actions workflows.
 - The CDC module is developed in its own repository; this environment is
   its first integration test.
-- The IAM Identity Center instance already exists in us-east-1. Everything
-  else the apply and destroy workflows need comes from the bootstrap
-  stack (using `terraform-aws-cicdrole` and `terraform-aws-s3backend`).
+- Users and groups are managed in Microsoft Entra ID and provisioned by
+  SCIM into IAM Identity Center (us-east-1), administered from the
+  organization root account. An identity administrator creates the groups,
+  synthetic users (plus-addressed email) and permission sets declared in
+  [identity/prerequisites.yaml](identity/prerequisites.yaml) before the
+  first bootstrap. Everything else the apply and destroy workflows need
+  comes from the bootstrap stack (using `terraform-aws-cicdrole` and
+  `terraform-aws-s3backend`).
 - An operator has administrative credentials for the account on a
   workstation, used for the first bootstrap run and for removing bootstrap.
 - Open standards wherever they exist: Iceberg, ODPS, ODCS, Cedar, OpenLineage,
@@ -325,6 +350,11 @@ and alarms off, KMS deletion window 7 days. On top of that:
 | Bootstrap credentials | First run from a workstation with administrative credentials; later runs from the bootstrap workflow with its own role |
 | Bootstrap state | Bootstrap creates its own state bucket and migrates its local state into it; the platform and tenant stacks use the same bucket |
 | Removing bootstrap | By hand from a workstation only; no workflow destroys it |
+| Staffing of SOC 2 roles | Synthetic Identity Center persona users, one per role; no real person holds conflicting roles |
+| Change approval | Protected GitHub environments with a required reviewer, no admin bypass, and self-approval recorded as a compensating control |
+| LF-tags | Applied only by tenant deployers from specs; no human tagging rights |
+| Audit logging | CloudTrail trail and log bucket in bootstrap, surviving every destroy |
+| Identity | Entra ID groups and users via SCIM to Identity Center in the organization root account; declared in a prerequisite manifest, created outside the repo; synthetic users use plus-addressing |
 | Region | us-east-1, where the IAM Identity Center instance is |
 
 ## 13. Open Questions

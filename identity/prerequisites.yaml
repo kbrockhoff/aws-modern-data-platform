@@ -1,0 +1,108 @@
+# Identity prerequisites for the data platform.
+#
+# This repository does not create these objects. Users and groups are
+# managed in Microsoft Entra ID and provisioned (SCIM) into AWS IAM Identity
+# Center, which is administered from the organization root account. An
+# identity administrator creates everything below outside this repository.
+# The bootstrap stack only looks up the resulting AWSReservedSSO_<permission
+# set>_* roles in the data platform account and fails if one is missing.
+#
+# Roles, rules and rationale: docs/roles.md.
+#
+# Email addresses use plus-addressing on one mailbox: <local>+<persona>@<domain>.
+# The real mailbox is never committed; supply it when creating the users.
+# Entra user principal names cannot contain "+", so only the mail attribute
+# (sent to Identity Center as the user's email) is plus-addressed.
+
+version: 1
+
+naming:
+  group_prefix: mdp-
+  permission_set_prefix: mdp-
+  email: "{mailbox_local}+{persona}@{mailbox_domain}"
+
+identity_center:
+  region: us-east-1
+  administered_from: organization-root-account
+  source: entra-id-scim
+
+# Permission sets live in the organization root account and are assigned
+# to the data platform account only. Policies are summarised here; the
+# permission set definitions themselves are owned by the identity admin.
+permission_sets:
+  - name: mdp-PlatformAdmin
+    summary: Read-only infrastructure console access; no data reads.
+    session_duration: PT4H
+  - name: mdp-SecurityAdmin
+    summary: Review IAM, Identity Center and Lake Formation configuration; Redshift sys:secadmin; no data reads, no LF-tag changes, no log changes.
+    session_duration: PT1H
+  - name: mdp-LogAdmin
+    summary: Manage the bootstrap CloudTrail trail, log bucket and bucket policy only.
+    session_duration: PT1H
+  - name: mdp-Auditor
+    summary: Read-only configuration, IAM, Lake Formation permissions and CloudTrail; no data reads.
+    session_duration: PT4H
+  - name: mdp-DomainOwner
+    summary: Manage the SageMaker Unified Studio domain, domain units and project profiles.
+    session_duration: PT4H
+  # Per-tenant permission sets, one per tenant role, named
+  # mdp-{tenant}-{role}. Each yields its own AWSReservedSSO_* role in the
+  # data platform account, which is the principal the lakehouse module
+  # grants to (it accepts IAM role ARNs only), so tenants stay separate.
+  - name: "mdp-{tenant}-data-owner"
+    summary: Unified Studio sign-in; no direct data reads.
+    session_duration: PT4H
+  - name: "mdp-{tenant}-steward"
+    summary: Unified Studio sign-in; Lake Formation metadata reads for own tenant; no LF-tag rights.
+    session_duration: PT4H
+  - name: "mdp-{tenant}-data-engineer"
+    summary: Unified Studio sign-in; Lake Formation metadata reads for own tenant.
+    session_duration: PT8H
+  - name: "mdp-{tenant}-analyst-{region}"   # one per region in the tenant's regions list
+    summary: Unified Studio, Athena and Redshift query access; non-PII consumption data for one region via Lake Formation grants and row filter.
+    session_duration: PT8H
+  - name: "mdp-{tenant}-pii-analyst"
+    summary: As analyst, including PII columns via Lake Formation grants.
+    session_duration: PT4H
+  - name: "mdp-{tenant}-privacy-ops"
+    summary: Consent and subject-request tables only, via Lake Formation grants.
+    session_duration: PT1H
+
+groups:
+  platform:
+    - { name: mdp-PlatformAdmin,  permission_set: mdp-PlatformAdmin }
+    - { name: mdp-SecurityAdmin,  permission_set: mdp-SecurityAdmin }
+    - { name: mdp-LogAdmin,       permission_set: mdp-LogAdmin }
+    - { name: mdp-Auditor,        permission_set: mdp-Auditor }
+    - { name: mdp-DomainOwner,    permission_set: mdp-DomainOwner }
+  per_tenant:   # created for each tenant; {tenant} is the tenant key
+    - { name: "mdp-{tenant}-data-owner",    permission_set: "mdp-{tenant}-data-owner" }
+    - { name: "mdp-{tenant}-steward",       permission_set: "mdp-{tenant}-steward" }
+    - { name: "mdp-{tenant}-data-engineer", permission_set: "mdp-{tenant}-data-engineer" }
+    - { name: "mdp-{tenant}-analyst-{region}", permission_set: "mdp-{tenant}-analyst-{region}" }
+    - { name: "mdp-{tenant}-pii-analyst",   permission_set: "mdp-{tenant}-pii-analyst" }
+    - { name: "mdp-{tenant}-privacy-ops",   permission_set: "mdp-{tenant}-privacy-ops" }
+
+# Regional analysts get their own groups and permission sets, so each has
+# its own AWSReservedSSO_* role that a Lake Formation row filter can target.
+tenants:
+  - key: c360
+    regions: [us, eu]
+
+# One synthetic user per group.
+synthetic_users:
+  - { persona: platform.admin,     groups: [mdp-PlatformAdmin] }
+  - { persona: security.admin,     groups: [mdp-SecurityAdmin] }
+  - { persona: log.admin,          groups: [mdp-LogAdmin] }
+  - { persona: auditor,            groups: [mdp-Auditor] }
+  - { persona: domain.owner,       groups: [mdp-DomainOwner] }
+  - { persona: c360.owner,         groups: [mdp-c360-data-owner] }
+  - { persona: c360.steward,       groups: [mdp-c360-steward] }
+  - { persona: c360.engineer,      groups: [mdp-c360-data-engineer] }
+  - { persona: c360.analyst.us,    groups: [mdp-c360-analyst-us] }
+  - { persona: c360.analyst.eu,    groups: [mdp-c360-analyst-eu] }
+  - { persona: c360.pii.analyst,   groups: [mdp-c360-pii-analyst] }
+  - { persona: c360.privacy,       groups: [mdp-c360-privacy-ops] }
+
+# Not an Identity Center object: BreakGlass is an IAM role created by
+# bootstrap in the data platform account, so it works if federation fails.
