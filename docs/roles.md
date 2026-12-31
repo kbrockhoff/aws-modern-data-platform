@@ -72,7 +72,7 @@ deployed grants.
 | `bootstrap` | bootstrap | GitHub OIDC, `environment:bootstrap` | Manage the bootstrap stack | Touch platform or tenant stacks | CC8.1 |
 | `platform-deployer` | bootstrap | GitHub OIDC, `environment:platform` | Apply and destroy the platform stack; the only Lake Formation admin; KMS key administrator | Change bootstrap or audit resources, or its own trust policy (permissions boundary); read data | CC6.1, CC8.1 |
 | `tenant-deployer-<tenant>` | bootstrap | GitHub OIDC, `environment:<tenant>` | Apply and destroy one tenant stack (lakehouse deployer `scope = "tenant"`); apply that tenant's LF-tags and grants from specs | Change platform resources or other tenants; read data | CC6.3, CC8.1 |
-| `cdc-<source>` | apply | CDC service (DMS or Debezium) | Read the Aurora replication slot and its secret; write that source's raw-zone tables | Read curated or consumption | CC6.7 |
+| CDC roles (pgaurora `cdc-dms`) | apply | DMS, Data Firehose | `secrets_access` (DMS reads the `cdc_replicator` secret), `kinesis_target` (DMS writes the stream), `<prefix>-cdc-dms-firehose` (writes the raw table; granted `ALL` on that table only by the module), plus the account-level `dms-vpc-role` and `dms-cloudwatch-logs-role` | Read or write curated or consumption; any other raw table | CC6.7 |
 | `dbt-<tenant>` | apply | Runner of the tenant's dbt jobs | Read raw and curated; create and write curated and consumption, for its own tenant | Grant Lake Formation permissions; touch other tenants | CC6.3 |
 | `redshift-lakehouse-reader` | apply | Redshift Serverless | Read consumption-zone tables | Write to S3; read raw or curated | CC6.7 |
 | Module roles | apply | AWS services | Unified Studio integration roles, Redshift workload and operations roles, VPC flow logs, as each module defines them | — | CC6.1 |
@@ -186,7 +186,7 @@ permission set.
 
 | Module | Gap |
 |--------|-----|
-| `terraform-aws-pgaurora` | No replication or CDC user and no logical replication setting; the CDC module needs both |
+| `terraform-aws-pgaurora` | Resolved in v0.2.0 (`cdc_config`). Its Firehose `ALL` grant on the raw table is made by the module, outside Cedar, and must be declared to `authorization-aidlc-tools` |
 | `terraform-aws-lakehouse` | Tenant principals accept IAM ARNs only (handled by the permission set bridge); stewards are granted LF-tag rights by default, which SOD-5 forbids, so the module needs an option to turn them off |
 | `terraform-aws-sagemaker-unified-studio` | No viewer designation; read-only stakeholders use contributor |
 | `terraform-aws-cicdrole` | Creates one role per call; the repository calls it once per deployer role |

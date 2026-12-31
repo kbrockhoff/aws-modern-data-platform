@@ -122,12 +122,23 @@ author can afford to run often.
   for the platform and tenant stacks (separation of duties).
 - **Network:** `terraform-aws-vpc`, minimal: no NAT gateway by default, gateway
   endpoints for S3 and DynamoDB, interface endpoints only where a service has
-  no alternative.
-- **Operational source:** `terraform-aws-pgaurora`, Aurora PostgreSQL
-  Serverless v2 that scales to zero when idle.
-- **CDC:** near real-time change capture from Aurora into the lakehouse raw
-  zone, using the Brockhoff Cloud CDC Terraform module now in development
-  (DMS or Debezium based; the module owns that choice).
+  no alternative. The DMS replication instance needs Secrets Manager and
+  Kinesis Data Streams interface endpoints (pgaurora creates none), in a
+  single AZ.
+- **Operational source:** `terraform-aws-pgaurora` (v0.2.0 or later),
+  Aurora PostgreSQL Serverless v2. With CDC on, Aurora does not pause the
+  writer, so it idles at 0.5 ACU instead of scaling to zero. Requires the
+  `awscc` provider.
+- **CDC:** pgaurora's built-in change data capture with
+  `cdc_config.mode = "dms"`: the `cdc_replicator` user and publication, a
+  `dms.t3.small` single-AZ replication instance, a Kinesis stream, and Data
+  Firehose delivery into an append-only Iceberg table (`cdc_raw_dms`) in the
+  tenant's raw-zone namespace. The table is created at apply, so the tenant
+  deployer can tag it in the same run. With
+  `catalog_access = "lake_formation"` the module grants the Firehose role
+  `ALL` on the table, so it runs under the platform deployer (a Lake
+  Formation admin). `remove_tables_on_destroy = true`, so destroy leaves no
+  raw table behind.
 - **Lakehouse:** `terraform-aws-lakehouse`: S3 Tables (Iceberg), Lake
   Formation with LF-tags, Athena workgroup per tenant.
 - **Transformations:** dbt on Athena for raw → curated → consumption. dbt
@@ -249,9 +260,10 @@ and alarms off, KMS deletion window 7 days. On top of that:
   Avoid always-on compute.
 - **Avoid fixed hourly charges.** No NAT gateways, provisioned clusters,
   OpenSearch domains or MSK clusters unless no alternative exists, and then
-  behind a flag that is off by default. Use the CDC module's lowest-cost
-  configuration (serverless or smallest size, stopped when idle where it
-  supports that).
+  behind a flag that is off by default. CDC is the accepted exception: it
+  runs at the smallest size (`dms.t3.small`, single AZ, 0.5 ACU Aurora
+  floor, two single-AZ interface endpoints) only while the environment is
+  up.
   Minimize interface VPC endpoints and use a single AZ where the module
   allows it.
 - **Short life.** The normal pattern is up for a session, then destroyed by
@@ -264,8 +276,11 @@ and alarms off, KMS deletion window 7 days. On top of that:
   produce one), and the README states the expected cost of one demo session
   and of a day left running.
 - **Target:** under **US$5 per day** while up and idle, and **$0** after
-  teardown (excluding KMS keys awaiting deletion). To be confirmed after the
-  first measured deployment.
+  teardown (excluding KMS keys awaiting deletion). CDC alone is roughly
+  US$3 to US$4 per day (Aurora 0.5 ACU floor, the DMS instance, the
+  Kinesis stream and two interface endpoints), leaving little margin; the
+  pgaurora cost estimate (`cdc_change_gb_per_day`) and the first measured
+  deployment confirm it.
 
 ## 8. Success Criteria (first release)
 
@@ -309,8 +324,8 @@ and alarms off, KMS deletion window 7 days. On top of that:
   cannot affect anything else.
 - Terraform is the deployment tool, using the Brockhoff Cloud modules at
   pinned versions, run from GitHub Actions workflows.
-- The CDC module is developed in its own repository; this environment is
-  its first integration test.
+- CDC comes from `terraform-aws-pgaurora` v0.2.0 (DMS mode); this
+  environment is its first integration test.
 - Users and groups are managed in Microsoft Entra ID and provisioned by
   SCIM into IAM Identity Center (us-east-1), administered from the
   organization root account. An identity administrator creates the groups,
@@ -330,10 +345,10 @@ and alarms off, KMS deletion window 7 days. On top of that:
 | Risk | Mitigation |
 |------|------------|
 | A forgotten environment runs up a bill (teardown is manual only) | Budget alerts, no fixed-cost services by default, idle cost kept near zero |
-| The CDC module is not ready when the platform is | Stage the platform so zones and dbt can be tested with batch-loaded data first |
-| DMS or Debezium carries an hourly cost | Smallest or serverless option; measure it and state it in the README |
+| DMS, the Kinesis stream and the Aurora floor carry an hourly cost | Smallest sizes, single AZ, up only during sessions; measure it and state it in the README |
+| A DMS source endpoint stays failed after a fix, or the slot is invalidated by the WAL cap | Follow the pgaurora cdc-dms runbook (test connection, resynchronize) |
 | Teardown leaves orphans (S3 Tables, Lake Formation grants, Studio domains, ENIs) | Inventory check after destroy as a test; fix gaps in the modules |
-| Low-cost CDC configuration is not near real-time | Measure latency and idle cost of the CDC module's DMS and Debezium options against this environment |
+| CDC latency is bounded by Firehose buffering (300 s minimum `data_freshness_seconds`) | Success criterion 2 allows minutes; measure end-to-end latency |
 | Unified Studio or Identity Center setup is slow or manual | Script what can be scripted; Identity Center is pre-existing in us-east-1 |
 | Apache Ossie has no stable release | Later phase only, behind an experimental flag, as in `dpspec` |
 | Demo fails live | Rehearsed scripts, a reset command, and a recorded fallback |
@@ -342,7 +357,7 @@ and alarms off, KMS deletion window 7 days. On top of that:
 
 | Question | Decision |
 |----------|----------|
-| CDC mechanism | A Brockhoff Cloud CDC Terraform module, DMS or Debezium based, now in development |
+| CDC mechanism | `terraform-aws-pgaurora` v0.2.0 built-in CDC, `dms` mode (raw table created and grantable at apply) |
 | Monorepo tooling | Plain Terraform stacks run by GitHub Actions workflows; Nx plugins are not ready |
 | Transformations between zones | dbt on Athena; lakehouse tables only |
 | Agent gateway and semantic layer | Not in the first release |
