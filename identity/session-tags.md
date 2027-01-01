@@ -141,7 +141,17 @@ For regional analysts, add `"aws:ResourceTag/Region":
 4. The access-review export (docs/roles.md section 9) includes each
    persona's session tags next to its group memberships.
 
-## 5. Caveats
+## 5. Agent Sessions (Later Phase)
+
+AI agents do not sign in through Identity Center, so none of the setup above
+applies to them. Their session tags (`Tenant`, `Region`, `AgentClass`,
+`AgentId` and, for customer agents, `CustomerId`) are set by the AgentCore
+Gateway REQUEST interceptor when it assumes a reader role, from the claims
+of the token the gateway has already validated. The reader roles' trust
+policies require those tags. See [docs/roles.md](../docs/roles.md)
+section 6a.
+
+## 6. Caveats
 
 - These steps were written from the AWS IAM Identity Center user guide
   ("Attributes for access control" and "Configure SAML and SCIM with

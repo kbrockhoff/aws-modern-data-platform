@@ -86,9 +86,14 @@ groups:
 
 # Regional analysts get their own groups and permission sets, so each has
 # its own AWSReservedSSO_* role that a Lake Formation row filter can target.
+# Regions in sovereign_regions are served to agents only by the sovereign
+# agent class (docs/roles.md section 6a). Human analysts are unaffected.
+# Assumption pending open question Q-1: eu is sovereign, in eu-central-1.
 tenants:
   - key: c360
     regions: [us, eu]
+    sovereign_regions:
+      - { region: eu, aws_region: eu-central-1 }
 
 # One synthetic user per group.
 synthetic_users:
@@ -128,3 +133,49 @@ session_tags:
 
 # Not an Identity Center object: BreakGlass is an IAM role created by
 # bootstrap in the data platform account, so it works if federation fails.
+
+# ---------------------------------------------------------------------------
+# AI agents (later phase; docs/roles.md section 6a).
+#
+# Bootstrap does NOT check for anything in this block yet. The identity
+# administrator creates these only when the agent phase starts.
+#
+# Agents reach data only through an Amazon Bedrock AgentCore Gateway, one
+# per agent class per tenant. Agent machine roles (runtime, gateway,
+# interceptor, reader) are IAM roles created by the tenant stack, not here.
+# Customers are NOT workforce identities: they live in a Cognito user pool
+# created by the tenant stack and never enter Entra ID or Identity Center.
+agents:
+  phase: later
+  checked_by_bootstrap: false
+
+  classes:
+    - { class: tenant,    idp: entra-id,             acts_for: tenant organization,         scope: "one non-sovereign region, non-PII, consented rows" }
+    - { class: sovereign, idp: entra-id,             acts_for: tenant organization,         scope: "one sovereign region, non-PII, consented rows; all components in its AWS Region" }
+    - { class: customer,  idp: tenant-cognito-pool,  acts_for: one end customer,            scope: "that customer's own records, including their own PII" }
+
+  # Entra ID app registrations, one per tenant and sovereign agent. Each
+  # gateway exposes its own app ID URI, which is the token audience; Cedar
+  # matches the caller's azp claim against the tenant's agent registry
+  # (tenants/<name>/agents.yaml, later).
+  app_registrations:
+    naming: "mdp-{tenant}-agent-{agent}"
+    gateway_audiences:
+      - "api://mdp-{tenant}-gateway-tenant"
+      - "api://mdp-{tenant}-gateway-sovereign-{region}"
+    synthetic:
+      - { name: mdp-c360-agent-insights-us, class: tenant,    tenant: c360, region: us }
+      - { name: mdp-c360-agent-insights-eu, class: sovereign, tenant: c360, region: eu }
+
+  # Human role for agent operations: metrics and health only, no payloads.
+  permission_sets:
+    - name: "mdp-{tenant}-agent-operator"
+      summary: AgentCore gateway, runtime and interceptor metrics and health for own tenant; disable an agent registration; no prompts, tool payloads, policy changes or data reads.
+      session_duration: PT4H
+  groups:
+    per_tenant:
+      - { name: "mdp-{tenant}-agent-operator", permission_set: "mdp-{tenant}-agent-operator" }
+  synthetic_users:
+    - { persona: c360.agent.operator, groups: [mdp-c360-agent-operator], tags: { Tenant: c360, Region: all, Persona: agent-operator } }
+  # When this block is activated, add agent-operator to session_tags
+  # Persona values above.
