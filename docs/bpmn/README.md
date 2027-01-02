@@ -5,7 +5,8 @@
 **Related:** [docs/roles.md](../roles.md) (roles, SOD rules, section 6a
 agents); [`authorization-aidlc-tools`](https://github.com/kbrockhoff/authorization-aidlc-tools)
 (`authztools`); [intent.md](../../intent.md) section 6e (GitHub Actions
-workflows)
+workflows); [lakehouse policy lifecycle](../lakehouse-policy-lifecycle.md)
+(ownership illustration for the platform and two tenants)
 
 Access policy has two workflows. **Foundation policies** are written by
 people for each data source and are the authority. **Derived policies** are

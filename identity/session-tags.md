@@ -1,96 +1,51 @@
-# AWS Session Tags: Entra ID and IAM Identity Center Setup
+# Tenant Binding and AWS Session Tags
 
 **Audience:** the identity administrator (Entra ID and the organization
-root account). This repository does not perform these steps.
-**Related:** [prerequisites.yaml](prerequisites.yaml) (`session_tags` and the
-`tags` of each synthetic user), [docs/roles.md](../docs/roles.md).
+root account) and authors of permission set policies.
+**Related:** [prerequisites.yaml](prerequisites.yaml) (permission sets and
+groups), [docs/roles.md](../docs/roles.md) (decision "Tenant binding for
+people", section 6a for agents).
 
-## 1. What Session Tags Are For
+## 1. Two Ways to Reach Tenant Data
 
-When a user signs in through Identity Center, AWS can attach **session tags**
-to their session. Policies read them as `aws:PrincipalTag/<key>` and compare
-them with resource tags (`aws:ResourceTag/<key>`). This is attribute-based
-access control (ABAC).
+- **Consumer systems** (reporting portals, applications, agents) run under
+  **their own role** and serve users of every tenant. They carry the
+  initiating user to AWS in a signed context token. Lake Formation then
+  authorizes the **user's groups and attributes**, tenant by tenant
+  ([docs/roles.md](../docs/roles.md) section 6b). Groups are multi-valued,
+  so a user entitled to parts of two tenants is served in one session, and
+  each tenant's grant decides its own part.
+- **People working directly** (Athena, Unified Studio, Redshift) sign in
+  through Identity Center to a **tenant permission set**. The rest of this
+  document covers them.
 
-In this platform, session tags are **defense in depth**, not the main
-control:
+Identity Center session tags are **per user, not per role**, and allow only
+**one value** per tag. They cannot describe a user entitled to several
+tenants, so they are not used for tenant scoping at all:
 
-- **Lake Formation** still decides table, column and row access, through
-  grants to each permission set's `AWSReservedSSO_*` role (that is why every
-  tenant role and regional analyst has its own permission set).
-- **Session tags** restrict the IAM-level resources around the data: a
-  persona's Athena workgroup, its query results location, its Unified Studio
-  project resources and its secrets. A user whose `Tenant` tag does not
-  match a resource's `Tenant` tag is denied, even if a permission set is
-  assigned by mistake.
-- Session tags are recorded in CloudTrail with each session, which gives
-  per-user attribution for access reviews (CC6.3, CC7.2).
+- **The permission set carries the tenant.** Every tenant permission set's
+  policy is rendered with its own tenant, persona and region as literal
+  values, and compares them with the resource tags on IAM-level tenant
+  resources: Athena workgroups, results locations, secrets, Unified Studio
+  project resources.
+- **Lake Formation stays the data control.** It grants to each permission
+  set's `AWSReservedSSO_*` role, which is why every tenant role and regional
+  analyst has its own permission set.
+- **Attribution.** CloudTrail records the Identity Center user in the role
+  session name of every event, and the role names the tenant and persona.
+- **No Entra claims are needed** for human sessions. No `AccessControl:`
+  claims and no Identity Center attribute mappings are configured.
 
-## 2. Tags
+## 2. Permission Set Policies
 
-| Key | Entra source attribute | Values | Matched to resource tag |
-|-----|------------------------|--------|-------------------------|
-| `Tenant` | `extensionAttribute1` | `platform`, or the tenant key (`c360`) | `Tenant` |
-| `Region` | `extensionAttribute2` | `all`, or the region (`us`, `eu`) | `Region` |
-| `Persona` | `extensionAttribute3` | the role name, for example `analyst` | none; used in conditions and visible in CloudTrail |
+### 2.1 One workgroup per data-rights persona
 
-Each tag has **one value**. Identity Center does not support multi-value
-session tags, so a user who needs two tenants needs two Entra users. The
-synthetic personas are single-tenant by design.
-
-The apply workflow tags every tenant-owned AWS resource with `Tenant` and,
-where it is regional, `Region`, so the resource side of each comparison
-exists.
-
-## 3. Setup
-
-Session tags are sent from Entra ID in the SAML assertion. They are **not**
-mapped on the Identity Center attributes page (see step 3.2).
-
-### 3.1 Set the attribute values in Entra ID
-
-For each synthetic user in [prerequisites.yaml](prerequisites.yaml), set
-`extensionAttribute1` to `3` to the values in that user's `tags`. In a
-cloud-only Entra tenant these are set through Microsoft Graph
-(`onPremisesExtensionAttributes`) or the Entra admin center.
-
-### 3.2 Enable attributes for access control in Identity Center
-
-In the **organization root account**, us-east-1:
-
-1. Open the IAM Identity Center console and choose **Settings**.
-2. On the **Attributes for access control** tab, enable the feature.
-3. **Do not add mappings** for `Tenant`, `Region` or `Persona`. A mapping
-   defined in Identity Center takes precedence over, and replaces, the
-   value sent in the SAML assertion. Leaving them unmapped lets the Entra
-   values through.
-
-### 3.3 Add the SAML claims in Entra ID
-
-In the Microsoft Entra admin center:
-
-1. Go to **Identity > Applications > Enterprise applications** and choose
-   the **AWS IAM Identity Center** application.
-2. Choose **Single sign-on**, then **Edit** in **Attributes & Claims**.
-3. For each tag, choose **Add new claim** and set:
-
-   | Field | Value |
-   |-------|-------|
-   | Name | `AccessControl:Tenant` (then `AccessControl:Region`, `AccessControl:Persona`) |
-   | Namespace | `https://aws.amazon.com/SAML/Attributes` |
-   | Source | Attribute |
-   | Source attribute | `user.extensionattribute1` (then `2`, `3`) |
-
-4. Choose **Save**.
-
-### 3.4 Write permission set policies with `aws:PrincipalTag`
-
-**One workgroup per data-rights persona.** Lake Formation does not govern
-stored query results, so personas with different row and column rights
-must never share a workgroup or a results location. Each tenant permission
-set that queries data (`analyst-<region>`, `pii-analyst`, `privacy-ops`)
-gets its own Athena workgroup, named `<tenant>-<persona>-<region>` (for
-example `c360-analyst-us`, `c360-pii-analyst-all`). Each workgroup:
+Lake Formation does not govern stored query results, so personas with
+different row and column rights must never share a workgroup or a results
+location. Each tenant permission set that queries data (`analyst-<region>`,
+`pii-analyst`, `privacy-ops`) gets its own Athena workgroup, named
+`<tenant>-<persona>-<region>` (for example `c360-analyst-us`,
+`c360-pii-analyst-all`). Each workgroup:
 
 - is tagged `Tenant`, `Persona` and `Region`;
 - has its own results prefix,
@@ -98,9 +53,10 @@ example `c360-analyst-us`, `c360-pii-analyst-all`). Each workgroup:
 - has `EnforceWorkGroupConfiguration = true`, so a query cannot choose
   another results location.
 
-**Policy for each tenant permission set.** The template below is rendered
-once per permission set, with `{tenant}` replaced by its literal tenant
-key:
+### 2.2 Policy template
+
+Rendered once per permission set, replacing `{tenant}`, `{persona}` and
+`{region}` with that permission set's values:
 
 ```json
 {
@@ -119,9 +75,9 @@ key:
       "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
       "Condition": {
         "StringEquals": {
-          "aws:ResourceTag/Tenant": "${aws:PrincipalTag/Tenant}",
-          "aws:ResourceTag/Persona": "${aws:PrincipalTag/Persona}",
-          "aws:ResourceTag/Region": "${aws:PrincipalTag/Region}"
+          "aws:ResourceTag/Tenant": "{tenant}",
+          "aws:ResourceTag/Persona": "{persona}",
+          "aws:ResourceTag/Region": "{region}"
         }
       }
     },
@@ -129,17 +85,15 @@ key:
       "Sid": "ReadOwnResultsPrefix",
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject"],
-      "Resource": "arn:aws:s3:::<results-bucket>/${aws:PrincipalTag/Tenant}/${aws:PrincipalTag/Persona}/${aws:PrincipalTag/Region}/*"
+      "Resource": "arn:aws:s3:::<results-bucket>/{tenant}/{persona}/{region}/*"
     },
     {
-      "Sid": "DenyOtherTenantOrPersonaWorkgroups",
+      "Sid": "DenyOtherTenantWorkgroups",
       "Effect": "Deny",
       "Action": "athena:*",
       "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
       "Condition": {
-        "StringNotEquals": {
-          "aws:ResourceTag/Tenant": "${aws:PrincipalTag/Tenant}"
-        }
+        "StringNotEquals": { "aws:ResourceTag/Tenant": "{tenant}" }
       }
     },
     {
@@ -149,17 +103,9 @@ key:
       "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
       "Condition": {
         "StringNotEquals": {
-          "aws:ResourceTag/Persona": "${aws:PrincipalTag/Persona}"
+          "aws:ResourceTag/Persona": "{persona}",
+          "aws:ResourceTag/Region": "{region}"
         }
-      }
-    },
-    {
-      "Sid": "BindPermissionSetToItsTenant",
-      "Effect": "Deny",
-      "Action": "*",
-      "Resource": "*",
-      "Condition": {
-        "StringNotEquals": { "aws:PrincipalTag/Tenant": "{tenant}" }
       }
     }
   ]
@@ -167,73 +113,85 @@ key:
 ```
 
 - **`UseOwnPersonaWorkgroup` and `ReadOwnResultsPrefix`** allow only the
-  persona's own workgroup and results prefix.
-- **The explicit denies** (`DenyOther...`) block another tenant's or
-  persona's workgroup, even if another policy in the same permission set,
-  such as a broad managed policy, would allow it. They are scoped to
-  workgroup ARNs, which always carry the tags, so untaggable actions are
-  not blocked.
-- **Results prefixes** are protected by the results bucket's policy, because
-  S3 does not evaluate resource tags on objects. In a bucket policy,
-  `NotResource` covers only that bucket's objects:
+  permission set's own workgroup and results prefix.
+- **The denies** block every other tenant's and persona's workgroup, even
+  if another policy in the same permission set, such as a broad managed
+  policy, would allow it. They are scoped to workgroup ARNs, which always
+  carry the tags, so untaggable actions are not blocked.
+- **A permission set assigned by mistake** to the wrong person gives that
+  person only that permission set's own tenant, persona and region, with
+  the matching Lake Formation grants. It never mixes two tenants in one
+  session. The mistake itself is caught by the access-review export, which
+  compares assignments with the manifest (risk R-6).
 
-  ```json
-  {
-    "Sid": "DenyOtherPersonaResults",
-    "Effect": "Deny",
-    "Principal": "*",
-    "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-    "NotResource": "arn:aws:s3:::<results-bucket>/${aws:PrincipalTag/Tenant}/${aws:PrincipalTag/Persona}/${aws:PrincipalTag/Region}/*",
-    "Condition": { "Null": { "aws:PrincipalTag/Persona": "false" } }
+### 2.3 Results bucket policy
+
+S3 does not evaluate resource tags on objects, so the results prefixes are
+also protected by the results bucket's policy. The tooling generates one
+statement per permission set; in a bucket policy, `NotResource` covers only
+that bucket's objects:
+
+```json
+{
+  "Sid": "DenyC360AnalystUsOtherPrefixes",
+  "Effect": "Deny",
+  "Principal": "*",
+  "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+  "NotResource": "arn:aws:s3:::<results-bucket>/c360/analyst/us/*",
+  "Condition": {
+    "ArnLike": {
+      "aws:PrincipalArn": "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_mdp-c360-analyst-us_*"
+    }
   }
-  ```
+}
+```
 
-  It applies to every session that carries a `Persona` tag, whatever its
-  IAM policies allow.
-- **`BindPermissionSetToItsTenant`** rejects any session whose `Tenant` tag
-  is not this permission set's own tenant. If a `c360` user is assigned
-  another tenant's permission set by mistake, the session is denied
-  outright. A workgroup-tag comparison alone would let it through, with
-  the other tenant's Lake Formation grants. This statement also denies a
-  session with no `Tenant` tag at all, so a broken claim configuration
-  fails closed.
+## 3. Users Entitled to More Than One Tenant
 
-Platform permission sets, which have `Tenant = platform`, use the same
-statement with `{tenant}` set to `platform`.
+Entitlements are **groups per tenant**, for example `mdp-a-reporting` and
+`mdp-b-reporting-eu`, each approved by that tenant's owner and granted in
+that tenant's policy.
+
+- **Through a consumer system**, the user's groups travel in the context
+  token. Lake Formation applies both tenants' grants in the same session:
+  all of Tenant A's reporting data and Tenant B's EU rows. A user in only
+  `mdp-a-reporting` sees nothing of Tenant B, through the same system and
+  the same system role.
+- **Working directly**, the same person uses a tenant permission set, one
+  tenant per session.
 
 ## 4. Verification
 
 The test fixture creates what the checks need, because the first release
 has only the `c360` tenant: a workgroup `zz-isolation-test` tagged
 `Tenant = isolation-test`, `Persona = analyst` and `Region = us`, with its
-own results prefix. The fixture is created by apply only when the test
-fixture is enabled, and destroyed with the tenant stack.
+own results prefix, and a test permission set rendered for that tenant.
+The fixture is created by apply only when the test fixture is enabled, and
+destroyed with the tenant stack.
 
-1. Sign in as each synthetic user and check, in CloudTrail, that the
-   `AssumeRoleWithSAML` event for the session carries the expected
-   `principalTags`.
-2. **Positive control:** as `c360.analyst.us`, a query in
+1. **Positive control:** as `c360.analyst.us`, a query in
    `c360-analyst-us` succeeds and its results are readable. Without this,
    a general access failure would look like isolation.
-3. As `c360.analyst.us`, a query in `zz-isolation-test` (another tenant)
+2. As `c360.analyst.us`, a query in `zz-isolation-test` (another tenant)
    and in `c360-pii-analyst-all` (another persona) is denied, and reading
    the `c360/pii-analyst/all/` results prefix is denied.
-4. Assign `c360.analyst.us` a test permission set rendered with
-   `{tenant} = isolation-test`: every action in that session is denied by
-   `BindPermissionSetToItsTenant`.
-5. Temporarily clear a test user's `extensionAttribute1`: every action is
-   denied.
-6. The access-review export (docs/roles.md section 9) includes each
-   persona's session tags next to its group memberships.
+3. The access-review export (docs/roles.md section 9) lists each person's
+   permission sets and groups, so every tenant owner sees who is entitled
+   to their tenant.
+
+Consumer systems are verified separately (docs/roles.md section 6b, later
+phase). Through one system, a user in `mdp-a-reporting` reads Tenant A and
+nothing of Tenant B. A user in `mdp-a-reporting` and `mdp-b-reporting-eu`
+reads Tenant A and only Tenant B's EU rows. A request without a user is
+refused.
 
 ## 5. Agent Sessions (Later Phase)
 
-AI agents do not sign in through Identity Center, so none of the setup above
-applies to them. An agent always acts for one human, and the human's
-attributes reach AWS through a signed **context token** that the AgentCore
-Gateway interceptor mints from the validated user token. The application
-behind the gateway passes it to `sts:AssumeRoleWithWebIdentity`, and STS
-sets:
+AI agents do not sign in through Identity Center. An agent always acts for
+one human in one tenant, and the human's attributes reach AWS through a
+signed **context token** that the AgentCore Gateway interceptor mints from
+the validated user token. The application behind the gateway passes it to
+`sts:AssumeRoleWithWebIdentity`, and STS sets:
 
 - **session tags** `Tenant`, `Region`, `AgentClass`, `AgentId` and, by
   class, `CustomerId` or `PlatformId`, from the token's
@@ -244,18 +202,22 @@ sets:
 - the **trusted identity propagation** identity, so Lake Formation
   authorizes the human.
 
-For employee agents the `Tenant` and `Region` values are the employee's own
-Entra attributes, the same as in their Identity Center sessions. The
-data-access roles' trust policies require these tags and a source identity.
-See [docs/roles.md](../docs/roles.md) section 6a.
+For employee agents, `Tenant` is the tenant of the gateway the request came
+through (gateways are per tenant), and `Region` comes from the employee's
+group for that tenant (`mdp-<tenant>-analyst-<region>`, or `all`). An agent
+that serves several tenants is a consumer system and uses the platform
+issuer instead, where the user's groups decide each tenant's part
+(docs/roles.md section 6b). The data-access roles'
+trust policies require these tags and a source identity. See
+[docs/roles.md](../docs/roles.md) section 6a.
 
 ## 6. Caveats
 
-- These steps were written from the AWS IAM Identity Center user guide
-  ("Attributes for access control" and "Configure SAML and SCIM with
-  Microsoft Entra ID"). The Entra claim source names
-  (`user.extensionattribute1` to `3`) should be checked in your Entra
-  tenant before use.
-- If a later decision maps attributes in Identity Center instead (from
-  SCIM-synced attributes), remove the matching Entra claims: the Identity
-  Center mapping would silently override them.
+- An earlier version of this design sent `Tenant`, `Region` and `Persona`
+  from Entra ID as SAML `AccessControl:` claims. It was dropped because
+  those tags are single-valued and per user, which cannot represent a
+  user entitled to several tenants. If a later design brings session
+  tags back for human sessions, they must not be used for tenant scoping.
+- The `ArnLike` pattern for `AWSReservedSSO_*` roles follows the path
+  Identity Center uses for provisioned roles; check it in the account
+  before use.

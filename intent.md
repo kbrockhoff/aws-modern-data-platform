@@ -102,7 +102,8 @@ author can afford to run often.
 | Module developer | Integration-test a Brockhoff Cloud Terraform module alongside the others |
 | Speaker | Bring up the environment before a talk, run the demo, tear it down after |
 | Writer | Reproduce a scenario for a Substack article and capture queries, results and diagrams |
-| Tenant data engineer (persona) | Add or change a data product by editing ODPS/ODCS specs |
+| Platform operator (persona) | Watch platform telemetry, acknowledge alerts and run runbooks, without reading tenant data |
+| Tenant data engineer (persona) | Add or change a data product by editing ODPS/ODCS specs and test it in the tenant's dev namespaces |
 | Analyst (persona) | Query consumption-zone products in a workbook, seeing only permitted rows and columns |
 | AI agent (persona, later phase) | Answer questions over published data products through a governed gateway |
 | Auditor (persona) | See who can access what and the evidence that separation of duties holds |
@@ -174,9 +175,17 @@ author can afford to run often.
   synced to Identity Center, with permission sets in the organization root
   account and one synthetic persona user each. They are declared in
   [identity/prerequisites.yaml](identity/prerequisites.yaml) and created
-  outside this repository. AWS session tags (`Tenant`, `Region`, `Persona`)
-  are passed from Entra ID for attribute-based access control, set up as in
-  [identity/session-tags.md](identity/session-tags.md).
+  outside this repository. People who query directly are bound to a
+  tenant by permission set, not by session tags
+  ([identity/session-tags.md](identity/session-tags.md)). Consumer systems
+  (later phase) run under their own role across all tenants and carry the
+  initiating user, whose groups and attributes each tenant's grants
+  authorize ([docs/roles.md](docs/roles.md) section 6b).
+- **Development environments:** in practice a complete separate
+  deployment, in the same or a different account. In this reference
+  environment each tenant's dev work uses separate namespaces
+  (`<tenant>_dev`, LF-tag `env = dev`) on the single platform, with
+  synthetic data only.
 
 ### 6b. Tenants
 

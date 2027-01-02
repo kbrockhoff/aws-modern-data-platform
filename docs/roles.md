@@ -43,7 +43,9 @@ Descriptions are paraphrased; check the AICPA text before quoting.
 | Lake Formation admins | **The platform deployer and each tenant deployer**, as `terraform-aws-lakehouse` requires: creating a tenant's LF-tag and grants needs data-lake admin authority, and `modules/tenant` (pinned v0.6.0) keeps `verify_deployer_admin = true`. Deployers can never read data: an IAM deny on `lakeformation:GetDataAccess`, Athena query actions and S3 Tables data reads, no human can assume them (SOD-1), and `authztools` drift flags any grant outside the plan. |
 | Who sets LF-tags on tenant tables | **The tenant deployer only**, from the ODCS specs and Cedar policies, through a reviewed PR. Stewards approve the PR but hold no tagging rights. |
 | Audit logging | **In bootstrap.** A management-events CloudTrail trail with log file integrity validation, and its log bucket, live in the bootstrap stack and survive every destroy. |
-| Session tags (ABAC) | `Tenant`, `Region` and `Persona` session tags sent from Entra ID as SAML claims, used in permission set policies as defense in depth around Lake Formation. See [identity/session-tags.md](../identity/session-tags.md). |
+| Tenant binding for people working directly | **By permission set.** A person who queries directly (Athena, Unified Studio, Redshift) uses a tenant permission set whose policies name its own tenant, persona and region, around Lake Formation as defense in depth. Identity Center session tags are single-valued and per user, so they are not used for tenant scoping. See [identity/session-tags.md](../identity/session-tags.md). |
+| Consumer systems | **Run under their own role across all tenants, restricted by the initiating user** (section 6b). A consumer system (a reporting portal, an application, an agent) has one carrier role with no data rights. Each request carries the user to AWS with a context token and enhanced trusted identity propagation, and Lake Formation applies each tenant's grants to the user's groups and attributes. There is no consumer role per tenant. |
+| Development environments | **In practice, a complete separate deployment**, in the same or a different account. **In this reference environment**, each tenant's dev work uses separate namespaces on the single platform (`<tenant>_dev` in each zone, LF-tag `env = dev`), with synthetic data only. |
 | Agent classes | **Customer, employee and platform agents**, each acting on behalf of one human: the customer, the employee, or the platform's accountable owner (section 6a). |
 | Agent access | **Only through an AgentCore Gateway**, one gateway per agent class per tenant, each with its own authorizer, Cedar policy engine in `ENFORCE` mode, interceptor and signing key. Agent runtimes and the applications behind the gateway run under their own roles and hold no data rights. |
 | Identity propagation | **Token exchange to a signed context token, then `AssumeRoleWithWebIdentity`.** The data session carries the human as STS source identity, as session tags and as an enhanced trusted identity propagation identity, so Lake Formation authorizes the human and CloudTrail records them at every hop. The user's own token is never passed through. |
@@ -65,7 +67,7 @@ deployed grants.
 | SOD-4 | Readers are never writers or stewards of the same tenant. |
 | SOD-5 | No human role can set or change LF-tags. Only tenant deployers apply tags, from specs. |
 | SOD-6 | Only LogAdmin and BreakGlass can change the trail, the log bucket or its policy. Everyone else is explicitly denied. |
-| SOD-7 | Auditor is read-only everywhere and holds no data reads. |
+| SOD-7 | Auditor is read-only everywhere and holds no data reads. PlatformOps reads platform telemetry and holds no data reads; it cannot change the trail, the log bucket or infrastructure. |
 | SOD-8 | Stewards approve access to their tenant's data but are not routine PII consumers. |
 | SOD-9 | Access to PII columns is a separate role, approved by the steward and reviewed more often than ordinary analyst access. |
 | SOD-10 | Machine roles are scoped to one tenant and one zone direction (CDC writes raw only; dbt never grants). |
@@ -79,6 +81,7 @@ deployed grants.
 | SOD-18 | Agent operators see metrics, not payloads: prompts, tool inputs and tool results are not logged, or are redacted before any operator-readable log. |
 | SOD-19 | A sovereign region is served only by components deployed in its AWS Region, which deny every other AWS Region and use in-Region models only. |
 | SOD-20 | No token passthrough. The user's token ends at the gateway; every application receives a context token with its own audience. |
+| SOD-21 | A consumer system's role holds no data rights and no Lake Formation grants. It reaches data only in a session created from a context token naming the initiating user, and sees only what that user's groups and attributes are granted, tenant by tenant. |
 
 ## 4. Platform Machine Roles (IAM)
 
@@ -104,8 +107,9 @@ one synthetic user. All are declared in
 
 | Role | May | May not | Synthetic user |
 |------|-----|---------|----------------|
-| `PlatformAdmin` | Read-only console access to infrastructure; changes only through PRs | Write infrastructure in the console; grant data access; read data | `platform.admin` |
+| `PlatformAdmin` | The platform dev team: read-only console access to infrastructure; owns platform metadata and platform and tenant deployer telemetry; changes only through PRs | Write infrastructure in the console; grant data access; read data | `platform.admin` |
 | `SecurityAdmin` | Review Identity Center assignments, Lake Formation and IAM configuration (read-only); map to Redshift `sys:secadmin` | Change Identity Center assignments (administered from the organization root account by the identity administrator); read data; set LF-tags; change logs | `security.admin` |
+| `PlatformOps` | Own platform telemetry: read CloudWatch metrics, logs and alarms, Athena query history and Lake Formation audit for the platform; set telemetry retention; acknowledge alerts and run documented runbooks | Change infrastructure outside PRs; change the trail or log bucket (LogAdmin); read tenant data or deployer telemetry (platform dev team) | `platform.ops` |
 | `LogAdmin` | Manage the trail, the log bucket and its policy | Change infrastructure; read data | `log.admin` |
 | `Auditor` | Read-only across configuration, IAM, Lake Formation permissions (Lake Formation read-only admin) and CloudTrail | Write anything; read data | `auditor` |
 | `DomainOwner` | Manage the Unified Studio domain, domain units and project profiles | Join tenant projects; read data | `domain.owner` |
@@ -121,7 +125,7 @@ by region: `mdp-<tenant>-analyst-<region>`, for example `mdp-c360-analyst-eu`.
 |------|--------------------|----------------|----------|-----|---------|----------------|
 | `<tenant>-data-owner` | none | project owner | none | Accountable for the data products; approves ODPS/ODCS changes | Read PII as routine | `<tenant>.owner` |
 | `<tenant>-steward` | metadata reader | project owner | none | Approve subscriptions and access PRs; review classification in specs | Set LF-tags; read PII as routine | `<tenant>.steward` |
-| `<tenant>-data-engineer` | metadata reader | project contributor | none | Develop dbt models and specs through PRs | Deploy; grant access; read PII | `<tenant>.engineer` |
+| `<tenant>-data-engineer` | metadata reader in prod; create, read, update and delete on metadata and data in the tenant's dev namespaces (`env = dev`) | project contributor | none | The tenant dev team: develop dbt models and specs through PRs, and test them in dev | Deploy; grant access; read PII; write anything in prod | `<tenant>.engineer` |
 | `<tenant>-analyst-<region>` | reader, consumption zone, non-PII sensitivity, row filter for its region and consent | project contributor | role from Identity Center group mapping | Query consumption data products for its region in Athena and Redshift | See PII columns, other regions or non-consented rows; write | `<tenant>.analyst.<region>` |
 | `<tenant>-pii-analyst` | reader, consumption zone, including PII sensitivity, consent row filter | project contributor | role from Identity Center group mapping | Query consumption including PII columns, for the consented purpose | Write; grant | `<tenant>.pii.analyst` |
 | `<tenant>-privacy-ops` | reader and narrow writer on consent and subject-request tables | none | none | Handle data-subject access and deletion requests; every action logged | Broad reads or writes outside those tables | `<tenant>.privacy` |
@@ -178,7 +182,7 @@ with the accountable owner (risk R-10). A platform whose owner is no longer
 an active workforce user is suspended (CC6.2).
 
 **Region.** Each request carries the human's region (the customer's home
-region, the employee's `Region` attribute, the platform's registered
+region, the region of the employee's group for that tenant, the platform's registered
 region). A region in the tenant's `sovereign_regions` list is served only
 by the gateway, applications and models deployed in its AWS Region
 (SOD-19). Customer 360's sovereign region is assumed to be `eu` (open
@@ -380,19 +384,110 @@ Existing roles take on the agent duties:
   issuer's discovery document and JWKS are published at a public HTTPS
   location (an S3 bucket behind CloudFront), because STS fetches them.
 
+## 6b. Consumer Systems (Later Phase)
+
+Many consumers are **systems**, not people: a reporting portal, a
+customer-facing application, an agent. A system runs under **its own
+role** and serves users of **any tenant**, so it cannot be given one role
+per tenant. Instead, data access is restricted by the **initiating user**:
+the system carries the user to AWS on every request, and each tenant's
+policy decides what that user may see.
+
+This is the identity propagation of section 6a.2, used by every consumer
+system, not only by applications behind an agent gateway.
+
+### 6b.1 Request Path
+
+```
+user ──sign-in──▶ consumer system (own role, no data rights)
+                    1. exchange the user's token at the platform
+                       token-exchange service ─▶ context token (aud = system)
+                    2. AssumeRoleWithWebIdentity(context token)
+                       ─▶ data session: source identity = user,
+                          TIP identity with groups and attributes
+                    3. query Athena / Redshift / Lake Formation
+                       ─▶ each tenant's grants to the user's groups apply
+```
+
+1. **Token exchange.** The system sends the user's token (Entra ID for
+   employees, the tenant's Cognito pool for customers) to the platform's
+   token-exchange service. The service checks that the system is
+   registered and then issues a five-minute **context token** for that
+   system's audience. The token carries:
+   - `sub`, the user;
+   - `act.sub`, the system;
+   - `groups`, all the user's `mdp-` groups across tenants;
+   - attributes from the IdP, such as region or purpose;
+   - source identity and a `jti`.
+
+   The token is signed with the platform's consumer key. The system cannot
+   add groups or attributes.
+2. **Data session.** The system calls `AssumeRoleWithWebIdentity` on its
+   own data-access role, `consumer-data-<system>`, with the `jti` as the
+   session name. STS sets the source identity (the user, persisting across
+   role chaining) and the enhanced trusted identity propagation identity,
+   with the groups and attributes.
+3. **Authorization per tenant.** Lake Formation evaluates grants to the
+   **user**, not the role:
+   - `group:` grants that each tenant owner makes in their tenant policy,
+     for example `group:mdp-a-reporting` on Tenant A's consumption zone,
+     or `group:mdp-b-reporting-eu` on Tenant B with an EU row filter;
+   - attribute-based row filters on user attributes.
+
+   A user in both groups can read both tenants, even in one query; a user
+   in neither sees nothing. The system's role holds **no Lake Formation
+   grants**, because Lake Formation adds a carrier role's grants to every
+   user of that role (SOD-21).
+
+### 6b.2 What the System Must Do
+
+- **Never serve one user's results to another.** Lake Formation filters at
+  query time, but a system that caches results or writes them to a shared
+  location could leak rows across users and tenants. Query results go to a
+  per-user location (the user's prefix through S3 Access Grants, or the
+  system's results prefix partitioned by the context token's `sub`). A
+  cache, if any, is keyed by user.
+- **Never query without a user.** The data-access role's trust policy
+  requires a source identity; the system has no other path to data.
+- **Log the traceability keys**: source identity, the system, and the
+  `jti`, as in section 6a.2.
+
+### 6b.3 Roles
+
+| Role | Trusted by | May | May not | Criteria |
+|------|-----------|-----|---------|----------|
+| `consumer-app-<system>` | The system's compute | Run the system; call the token-exchange service; write its own logs | Hold any data right | CC6.1 |
+| `consumer-data-<system>` | The platform consumer issuer (an IAM OIDC provider), with `aud` the system's registered audience and a source identity present | Be the carrier role for the user's trusted identity propagation session; use the system's Athena workgroup and per-user results prefixes | Hold any Lake Formation grant; act without a source identity; write; grant | CC6.1, CC6.3, CC6.7 |
+| `token-exchange` (platform) | Lambda | `kms:Sign` with the platform consumer key; read the consumer system registry and validate user tokens | Use any other key; read data | CC6.3 |
+
+- **The platform dev team** owns the consumer system registry
+  (`policies/consumers/`): system id, audience, allowed identity
+  providers, and the data-access role. Registration is a reviewed PR.
+- **Tenant owners** never grant to a system. They grant to user groups and
+  attributes in their own tenant policy, so a system's reach into a tenant
+  is exactly the union of what that tenant has granted to the system's
+  users.
+- **Agents** (section 6a) are consumer systems too. An employee agent can
+  use the platform issuer instead of a per-tenant one when it serves
+  several tenants.
+
 ## 7. Mapping to AWS Services
 
 - **Entra ID and Identity Center:** Entra groups and synthetic users,
   synced by SCIM; permission sets and account assignments in the
   organization root account. Groups are the unit of assignment and review.
   None of these are created by this repository.
-- **AWS session tags:** Entra ID sends `Tenant`, `Region` and `Persona` as
-  SAML `AccessControl:` claims. Permission set policies compare
-  `aws:PrincipalTag/Tenant` and `Region` with the same resource tags on
-  IAM-level tenant resources (Athena workgroups, results locations,
-  secrets), and deny sessions without a `Tenant` tag. This is defense in
-  depth; Lake Formation grants remain the data control. Setup:
-  [identity/session-tags.md](../identity/session-tags.md).
+- **Tenant binding:** for people working directly, each tenant permission
+  set's policies are rendered with its own tenant, persona and region, and
+  compare them with the same resource tags on IAM-level tenant resources
+  (Athena workgroups, results locations, secrets). Consumer systems run
+  under their own role across tenants and carry the initiating user, whose
+  groups and attributes Lake Formation authorizes tenant by tenant
+  (section 6b). See [identity/session-tags.md](../identity/session-tags.md).
+- **Telemetry:** CloudWatch metrics, logs and alarms, Athena query history
+  and Lake Formation audit for the platform are read by `PlatformOps`;
+  deployer telemetry (deployer role sessions, workflow runs, `authztools`
+  evidence) is read by `PlatformAdmin`, the platform dev team.
 - **IAM:** machine roles; GitHub OIDC trust conditions scoped by repository
   and environment; permissions boundaries on every role that can create
   roles.
@@ -458,6 +553,7 @@ Existing roles take on the agent duties:
 | R-11 | A stolen or misused context-token signing key could mint any human's identity | One KMS asymmetric key per class and tenant; only that interceptor's role may sign; five-minute tokens with a single audience; alert on any other `kms:Sign`; data-role trust is limited to one class's issuer and its registered application audiences |
 | R-12 | An employee agent outlives the employee's entitlement | Each request carries the employee's current groups from a fresh Entra token; removal from a group or from Entra ends the agent's access at the next token; group access reviews cover agent use |
 | R-13 | One operator signs in as every synthetic persona, including conflicting ones such as steward and PII analyst | The personas demonstrate each role boundary and produce per-persona evidence; no claim is made that separate people hold conflicting roles. A real deployment staffs them with different people |
+| R-14 | A consumer system caches or stores query results and serves them to a user who is not entitled to them, across users or tenants | Results go to per-user locations; caches are keyed by user; the system's role has no data rights of its own, so every query is authorized for the user; registration review checks result handling; Lake Formation and CloudTrail record the user on each credential vend |
 
 ## 9. Evidence Generated as Code (CC6.2, CC6.3)
 
@@ -496,6 +592,7 @@ Existing roles take on the agent duties:
 | `terraform-aws-lakehouse` | Tenant principals accept IAM ARNs only (handled by the permission set bridge); stewards are granted LF-tag rights by default, which SOD-5 forbids, so the module needs an option to turn them off |
 | `terraform-aws-sagemaker-unified-studio` | No viewer designation; read-only stakeholders use contributor |
 | `terraform-aws-cicdrole` | Creates one role per call; the repository calls it once per deployer role |
+| (none) | No module yet for the platform token-exchange service and consumer issuer used by consumer systems (section 6b) |
 | (none) | No Brockhoff Cloud module yet for AgentCore Gateway, policy engine, token-exchange interceptor, context-token issuers (KMS key, JWKS hosting, IAM OIDC provider) and agent roles; needed before the agent phase |
 | `terraform-aws-lakehouse` | Grants to enhanced trusted identity propagation principals (`group:`, `workload:`), attribute-based row filters, and a `platform` LF-tag |
 | `data-product-aidlc-tools` | Platform data contracts (origin `platform` tag, write-back tables); a DynamoDB serving output port only if the Q-6 fallback is needed |

@@ -8,7 +8,7 @@
 # set>_* roles in the data platform account and fails if one is missing.
 #
 # Roles, rules and rationale: docs/roles.md.
-# AWS session tag (ABAC) setup: identity/session-tags.md.
+# Tenant binding (by permission set, not session tags): identity/session-tags.md.
 #
 # Email addresses use plus-addressing on one mailbox: <local>+<persona>@<domain>.
 # The real mailbox is never committed; supply it when creating the users.
@@ -32,8 +32,11 @@ identity_center:
 # permission set definitions themselves are owned by the identity admin.
 permission_sets:
   - name: mdp-PlatformAdmin
-    summary: Read-only infrastructure console access; no data reads.
+    summary: Platform dev team. Read-only infrastructure console access; reads deployer telemetry; changes only through PRs; no data reads.
     session_duration: PT4H
+  - name: mdp-PlatformOps
+    summary: Platform ops team. Reads platform telemetry (CloudWatch metrics, logs and alarms, Athena query history, Lake Formation audit); sets telemetry retention; runs documented runbooks; no data reads, no trail or log bucket changes, no deployer telemetry.
+    session_duration: PT8H
   - name: mdp-SecurityAdmin
     summary: Review IAM, Identity Center and Lake Formation configuration; Redshift sys:secadmin; no data reads, no LF-tag changes, no log changes.
     session_duration: PT1H
@@ -57,7 +60,7 @@ permission_sets:
     summary: Unified Studio sign-in; Lake Formation metadata reads for own tenant; no LF-tag rights.
     session_duration: PT4H
   - name: "mdp-{tenant}-data-engineer"
-    summary: Unified Studio sign-in; Lake Formation metadata reads for own tenant.
+    summary: Tenant dev team. Unified Studio sign-in; Lake Formation metadata reads for own tenant in prod; create, read, update and delete on metadata and synthetic data in the tenant's dev namespaces (<tenant>_dev, env = dev) only.
     session_duration: PT8H
   - name: "mdp-{tenant}-analyst-{region}"   # one per region in the tenant's regions list
     summary: Unified Studio, Athena and Redshift query access; non-PII consumption data for one region via Lake Formation grants and row filter.
@@ -72,6 +75,7 @@ permission_sets:
 groups:
   platform:
     - { name: mdp-PlatformAdmin,  permission_set: mdp-PlatformAdmin }
+    - { name: mdp-PlatformOps,    permission_set: mdp-PlatformOps }
     - { name: mdp-SecurityAdmin,  permission_set: mdp-SecurityAdmin }
     - { name: mdp-LogAdmin,       permission_set: mdp-LogAdmin }
     - { name: mdp-Auditor,        permission_set: mdp-Auditor }
@@ -98,39 +102,46 @@ tenants:
 
 # One synthetic user per group.
 synthetic_users:
-  - { persona: platform.admin,   groups: [mdp-PlatformAdmin],      tags: { Tenant: platform, Region: all, Persona: platform-admin } }
-  - { persona: security.admin,   groups: [mdp-SecurityAdmin],      tags: { Tenant: platform, Region: all, Persona: security-admin } }
-  - { persona: log.admin,        groups: [mdp-LogAdmin],           tags: { Tenant: platform, Region: all, Persona: log-admin } }
-  - { persona: auditor,          groups: [mdp-Auditor],            tags: { Tenant: platform, Region: all, Persona: auditor } }
-  - { persona: domain.owner,     groups: [mdp-DomainOwner],        tags: { Tenant: platform, Region: all, Persona: domain-owner } }
-  - { persona: c360.owner,       groups: [mdp-c360-data-owner],    tags: { Tenant: c360, Region: all, Persona: data-owner } }
-  - { persona: c360.steward,     groups: [mdp-c360-steward],       tags: { Tenant: c360, Region: all, Persona: steward } }
-  - { persona: c360.engineer,    groups: [mdp-c360-data-engineer], tags: { Tenant: c360, Region: all, Persona: data-engineer } }
-  - { persona: c360.analyst.us,  groups: [mdp-c360-analyst-us],    tags: { Tenant: c360, Region: us,  Persona: analyst } }
-  - { persona: c360.analyst.eu,  groups: [mdp-c360-analyst-eu],    tags: { Tenant: c360, Region: eu,  Persona: analyst } }
-  - { persona: c360.pii.analyst, groups: [mdp-c360-pii-analyst],   tags: { Tenant: c360, Region: all, Persona: pii-analyst } }
-  - { persona: c360.privacy,     groups: [mdp-c360-privacy-ops],   tags: { Tenant: c360, Region: all, Persona: privacy-ops } }
+  - { persona: platform.admin,   groups: [mdp-PlatformAdmin] }
+  - { persona: platform.ops,     groups: [mdp-PlatformOps] }
+  - { persona: security.admin,   groups: [mdp-SecurityAdmin] }
+  - { persona: log.admin,        groups: [mdp-LogAdmin] }
+  - { persona: auditor,          groups: [mdp-Auditor] }
+  - { persona: domain.owner,     groups: [mdp-DomainOwner] }
+  - { persona: c360.owner,       groups: [mdp-c360-data-owner] }
+  - { persona: c360.steward,     groups: [mdp-c360-steward] }
+  - { persona: c360.engineer,    groups: [mdp-c360-data-engineer] }
+  - { persona: c360.analyst.us,  groups: [mdp-c360-analyst-us] }
+  - { persona: c360.analyst.eu,  groups: [mdp-c360-analyst-eu] }
+  - { persona: c360.pii.analyst, groups: [mdp-c360-pii-analyst] }
+  - { persona: c360.privacy,     groups: [mdp-c360-privacy-ops] }
 
-# AWS session tags (attribute-based access control). Each tag is sent by
-# Entra ID as a SAML claim named
-#   https://aws.amazon.com/SAML/Attributes/AccessControl:<key>
-# from the Entra user attribute below, and reaches permission set policies
-# as aws:PrincipalTag/<key>. Values are single-valued (Identity Center does
-# not support multi-value session tags). Setup: identity/session-tags.md.
-session_tags:
-  - key: Tenant
-    entra_source: user.extensionattribute1
-    values: [platform, "{tenant}"]
-    matches_resource_tag: Tenant
-  - key: Region
-    entra_source: user.extensionattribute2
-    values: [all, "{region}"]
-    matches_resource_tag: Region
-  - key: Persona
-    entra_source: user.extensionattribute3
-    values: [platform-admin, security-admin, log-admin, auditor, domain-owner,
-             data-owner, steward, data-engineer, analyst, pii-analyst, privacy-ops]
-    matches_resource_tag: null   # used in conditions and CloudTrail, not matched to resources
+# Tenant binding for people who query directly. Human sessions carry no
+# Entra session tags: Identity Center tags are per user and single-valued,
+# and cannot describe a user entitled to several tenants. Each tenant
+# permission set's policy is rendered with its own tenant, persona and
+# region instead. Setup: identity/session-tags.md.
+tenant_binding:
+  by: permission_set
+  rendered_values: ["{tenant}", "{persona}", "{region}"]
+  entra_session_tags: none
+
+# Consumer entitlement groups (later phase; docs/roles.md section 6b).
+# Consumer systems run under their own role across all tenants and carry the
+# initiating user; Lake Formation grants each tenant's consumer groups, so a
+# user's groups decide what they see in each tenant. These groups need no
+# permission set: they are used only through consumer systems. Each is
+# approved by its tenant's owner. Bootstrap does not check them.
+consumer_groups:
+  phase: later
+  checked_by_bootstrap: false
+  # Groups must be included in the token the consumer system receives
+  # (Entra groups claim), because the context token's groups decide access.
+  per_tenant:
+    - { name: "mdp-{tenant}-reporting",          grants: "consumption zone, non-PII" }
+    - { name: "mdp-{tenant}-reporting-{region}", grants: "consumption zone, non-PII, one region's rows" }
+  # The token-exchange service and consumer system registry are created by
+  # the platform stack (policies/consumers/), not here.
 
 # Not an Identity Center object: BreakGlass is an IAM role created by
 # bootstrap in the data platform account, so it works if federation fails.
@@ -195,7 +206,5 @@ agents:
       - { name: "mdp-{tenant}-agent-operator", permission_set: "mdp-{tenant}-agent-operator" }
       - { name: "mdp-{tenant}-platform-owner", permission_set: "mdp-{tenant}-platform-owner" }
   synthetic_users:
-    - { persona: c360.agent.operator, groups: [mdp-c360-agent-operator], tags: { Tenant: c360, Region: all, Persona: agent-operator } }
-    - { persona: c360.platform.owner, groups: [mdp-c360-platform-owner], tags: { Tenant: c360, Region: all, Persona: platform-owner } }
-  # When this block is activated, add agent-operator and platform-owner to
-  # the session_tags Persona values above.
+    - { persona: c360.agent.operator, groups: [mdp-c360-agent-operator] }
+    - { persona: c360.platform.owner, groups: [mdp-c360-platform-owner] }
