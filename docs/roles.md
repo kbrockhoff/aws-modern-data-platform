@@ -38,8 +38,9 @@ Descriptions are paraphrased; check the AICPA text before quoting.
 |----------|--------|
 | Identity source | Users and groups are managed in **Microsoft Entra ID**, provisioned by SCIM into IAM Identity Center, which is administered from the **organization root account**, not the data platform account. |
 | Identity provisioning | **Prerequisite manifest.** This repository declares the required groups, synthetic users and permission sets in [identity/prerequisites.yaml](../identity/prerequisites.yaml). An identity administrator creates them outside the repository. Bootstrap only looks up the resulting `AWSReservedSSO_*` roles in the data platform account and fails if one is missing. The organization-root and Entra administrators stay outside the platform pipeline. |
-| Staffing of conflicting roles | **Synthetic personas.** Every human role is an Entra group with one synthetic user per persona, emails plus-addressed on one mailbox. The operator signs in as each persona; no real person holds two conflicting roles. |
+| Staffing of conflicting roles | **Synthetic personas.** Every human role is an Entra group with one synthetic user per persona, emails plus-addressed on one mailbox. The operator signs in as each persona, so the personas demonstrate the role boundaries and generate per-persona evidence, but they do not separate duties between real people (risk R-13). |
 | Change approval with one maintainer | **GitHub environment gate plus a compensating control.** The apply and destroy workflows run in protected environments with a required reviewer; branch protection allows no admin bypass. Self-approval is recorded in the risk register (section 8). |
+| Lake Formation admins | **The platform deployer and each tenant deployer**, as `terraform-aws-lakehouse` requires: creating a tenant's LF-tag and grants needs data-lake admin authority, and `modules/tenant` (pinned v0.6.0) keeps `verify_deployer_admin = true`. Deployers can never read data: an IAM deny on `lakeformation:GetDataAccess`, Athena query actions and S3 Tables data reads, no human can assume them (SOD-1), and `authztools` drift flags any grant outside the plan. |
 | Who sets LF-tags on tenant tables | **The tenant deployer only**, from the ODCS specs and Cedar policies, through a reviewed PR. Stewards approve the PR but hold no tagging rights. |
 | Audit logging | **In bootstrap.** A management-events CloudTrail trail with log file integrity validation, and its log bucket, live in the bootstrap stack and survive every destroy. |
 | Session tags (ABAC) | `Tenant`, `Region` and `Persona` session tags sent from Entra ID as SAML claims, used in permission set policies as defense in depth around Lake Formation. See [identity/session-tags.md](../identity/session-tags.md). |
@@ -60,7 +61,7 @@ deployed grants.
 |----|------|
 | SOD-1 | No human persona can assume a deployer role. Deployer roles trust only GitHub OIDC for a protected environment. |
 | SOD-2 | The author of a change cannot be its only approver without a recorded compensating control (risk R-1). |
-| SOD-3 | Roles that administer access (SecurityAdmin, deployers, Lake Formation admins) are never granted data reads. |
+| SOD-3 | Roles that administer access (SecurityAdmin, deployers, Lake Formation admins) are never granted data reads. Deployers are Lake Formation admins, so an IAM deny on `lakeformation:GetDataAccess`, Athena query actions and S3 Tables data reads enforces this even if they grant themselves a permission. |
 | SOD-4 | Readers are never writers or stewards of the same tenant. |
 | SOD-5 | No human role can set or change LF-tags. Only tenant deployers apply tags, from specs. |
 | SOD-6 | Only LogAdmin and BreakGlass can change the trail, the log bucket or its policy. Everyone else is explicitly denied. |
@@ -84,10 +85,10 @@ deployed grants.
 | Role | Created by | Trusted by | May | May not | Criteria |
 |------|-----------|------------|-----|---------|----------|
 | `bootstrap` | bootstrap | GitHub OIDC, `environment:bootstrap` | Manage the bootstrap stack | Touch platform or tenant stacks | CC8.1 |
-| `platform-deployer` | bootstrap | GitHub OIDC, `environment:platform` | Apply and destroy the platform stack; the only Lake Formation admin; KMS key administrator | Change bootstrap or audit resources, or its own trust policy (permissions boundary); read data | CC6.1, CC8.1 |
-| `tenant-deployer-<tenant>` | bootstrap | GitHub OIDC, `environment:<tenant>` | Apply and destroy one tenant stack (lakehouse deployer `scope = "tenant"`); apply that tenant's LF-tags and grants from specs | Change platform resources or other tenants; read data | CC6.3, CC8.1 |
+| `platform-deployer` | bootstrap | GitHub OIDC, `environment:platform` | Apply and destroy the platform stack; Lake Formation admin, and lists the tenant deployers as admins in the authoritative data-lake settings; KMS key administrator | Change bootstrap or audit resources, or its own trust policy (permissions boundary); read data | CC6.1, CC8.1 |
+| `tenant-deployer-<tenant>` | bootstrap | GitHub OIDC, `environment:<tenant>` | Apply and destroy one tenant stack (lakehouse deployer `scope = "tenant"`, `modules/tenant` v0.6.0); Lake Formation admin, as the module requires, to create that tenant's LF-tags and grants from specs | Change platform resources or other tenants; read data (IAM deny on `lakeformation:GetDataAccess`, Athena queries and S3 Tables data reads, SOD-3) | CC6.3, CC8.1 |
 | CDC roles (pgaurora `cdc-dms`) | apply | DMS, Data Firehose | `secrets_access` (DMS reads the `cdc_replicator` secret), `kinesis_target` (DMS writes the stream), `<prefix>-cdc-dms-firehose` (writes the raw table; granted `ALL` on that table only by the module), plus the account-level `dms-vpc-role` and `dms-cloudwatch-logs-role` | Read or write curated or consumption; any other raw table | CC6.7 |
-| `dbt-<tenant>` | apply | Runner of the tenant's dbt jobs | Read raw and curated; create and write curated and consumption, for its own tenant | Grant Lake Formation permissions; touch other tenants | CC6.3 |
+| `dbt-<tenant>` | apply | The tenant's dbt CodeBuild project, started by apply and by the tenant's EventBridge Scheduler schedule | Read raw (including `<tenant>_cdc`) and curated; create and write curated and consumption, for its own tenant | Grant Lake Formation permissions; touch other tenants | CC6.3 |
 | `redshift-lakehouse-reader` | apply | Redshift Serverless | Read consumption-zone tables | Write to S3; read raw or curated | CC6.7 |
 | Module roles | apply | AWS services | Unified Studio integration roles, Redshift workload and operations roles, VPC flow logs, as each module defines them | — | CC6.1 |
 
@@ -104,7 +105,7 @@ one synthetic user. All are declared in
 | Role | May | May not | Synthetic user |
 |------|-----|---------|----------------|
 | `PlatformAdmin` | Read-only console access to infrastructure; changes only through PRs | Write infrastructure in the console; grant data access; read data | `platform.admin` |
-| `SecurityAdmin` | Manage Identity Center assignments and the Lake Formation and IAM configuration review; map to Redshift `sys:secadmin` | Read data; set LF-tags; change logs | `security.admin` |
+| `SecurityAdmin` | Review Identity Center assignments, Lake Formation and IAM configuration (read-only); map to Redshift `sys:secadmin` | Change Identity Center assignments (administered from the organization root account by the identity administrator); read data; set LF-tags; change logs | `security.admin` |
 | `LogAdmin` | Manage the trail, the log bucket and its policy | Change infrastructure; read data | `log.admin` |
 | `Auditor` | Read-only across configuration, IAM, Lake Formation permissions (Lake Formation read-only admin) and CloudTrail | Write anything; read data | `auditor` |
 | `DomainOwner` | Manage the Unified Studio domain, domain units and project profiles | Join tenant projects; read data | `domain.owner` |
@@ -154,12 +155,20 @@ data. As a result every action, read or write, is traceable to a
 |-------|----------|-------------------|-----------------------|------------------|
 | **Customer agent** | One end customer of the tenant (for example a self-service assistant) | That customer | That customer's own records, including their own PII, and actions on them (for example consent changes, subject requests) | Tenant customer IdP (an Amazon Cognito user pool per tenant): the customer's own access token, issued to the agent's app client |
 | **Employee agent** | One workforce user (for example an analyst asking through an assistant) | That employee | Exactly the data and actions the employee is entitled to through their Entra groups, and nothing their groups do not grant | Entra ID: a delegated (on-behalf-of) token for the employee, issued to the agent's app registration. App-only tokens are rejected |
-| **Platform agent** | One software platform integrated with the tenant (for example a SaaS application that sends data to and receives data from the tenant) | The platform's **accountable owner**, a named workforce user of the tenant recorded in the platform's registration | Data that originates from or belongs to that platform (tagged `platform = <id>`), and actions on that platform's own write-back tables | Tenant platform IdP (a Cognito user pool per tenant for machine clients): client credentials with `private_key_jwt`, one app client per platform |
+| **Platform agent** | One software platform integrated with the tenant (for example a SaaS application that sends data to and receives data from the tenant) | The platform's **accountable owner**, a named workforce user of the tenant recorded in the platform's registration | Data that originates from or belongs to that platform (tagged `platform = <id>`), and actions on that platform's own write-back tables | Tenant platform IdP (a Cognito user pool per tenant for machine clients): client credentials with a client secret (`client_secret_basic`, the method Cognito supports), one app client per platform |
 
 **Effective scope is an intersection.** An agent can do what its human may
 do **and** what the agent's registration allows (tools, read or write,
 models, region), and never more than either (SOD-14). An employee agent for
 `c360.analyst.us` sees what that analyst sees in Athena, or less.
+
+**Except for platform agents.** The accountable owner is the human of
+record for a platform agent, not the source of its access: the owner's
+`platform-owner` role has no data rights of its own. A platform agent is
+bounded instead by the platform's registration and its data contract, as
+the `workload:` grants to `platform:<id>` and its write-back tables. Both
+are approved by the data owner and steward through a reviewed PR
+(SOD-14).
 
 **The platform's own end users.** A platform may pass the identifier of its
 own user who triggered a request. It is recorded (`PlatformUser`) so the
@@ -192,8 +201,12 @@ human ─▶ agent runtime ──MCP + user token──▶ AgentCore Gateway (on
 ```
 
 1. **Inbound authorizer** (`CUSTOM_JWT`). Each gateway trusts exactly one
-   issuer and one audience, so a token for one class is rejected by the
-   others (SOD-13). The token must name a human: a customer token with a
+   issuer, so a token for one class is rejected by the others (SOD-13).
+   The employee gateway also checks the audience (`allowedAudience`, the
+   gateway's app ID URI). Cognito access tokens carry no `aud` (resource
+   binding is not available for client credentials), so the customer and
+   platform gateways check `allowedClients` instead, set to the app client
+   IDs in the registry. The token must name a human: a customer token with a
    `customer_id` claim, an employee token with `oid` and `scp` (delegated),
    or a platform token whose `client_id` is in the registry with an active
    owner.
@@ -244,7 +257,13 @@ human ─▶ agent runtime ──MCP + user token──▶ AgentCore Gateway (on
 
 **Traceability.** Every record in the chain carries the same three keys:
 the responsible human (source identity), the agent (`AgentId`) and a
-request id (the context token's `jti`, propagated as the trace id). Gateway
+request id (the context token's `jti`, propagated as the trace id). The
+application passes the `jti` as the `RoleSessionName` of
+`AssumeRoleWithWebIdentity`, so it appears in the assumed-role ARN of every
+CloudTrail event of that data session. An onward call that reuses the
+session keeps the parent `jti` as its session name; the child context
+token's `jti` and `parent_jti` claims, written to the application log,
+link the two. Gateway
 logs, application logs and CloudTrail data events can be joined on them, so
 an auditor can start from any S3 object read, Lake Formation credential
 vend or DynamoDB write and reach the human and the agent that caused it
@@ -278,9 +297,9 @@ machine roles. `<class>` is `customer`, `employee` or `platform`.
 | `agent-gateway-<tenant>-<class>` | AgentCore Gateway | Invoke its own interceptor and its targets | Sign context tokens; assume data-access roles; read data | CC6.1 |
 | `agent-interceptor-<tenant>-<class>` | Lambda | `kms:Sign` with its own class's context-token key; read the agent and platform registry | Use any other key; assume any role; read data | CC6.3 |
 | `app-<tenant>-<app>` | The application's compute (Lambda, ECS task or AgentCore Runtime) | Run the application; write its own logs; read its own configuration. (`AssumeRoleWithWebIdentity` needs no permission of its own: the context token is the credential.) | Hold any data right; reach data except through a data session created from a context token | CC6.1 |
-| `agent-customer-data-<tenant>` | The context-token OIDC provider, customer class audience only, with `CustomerId`, `AgentClass = customer` and a source identity starting `cust.` | Read consumption data products through Lake Formation, where an attribute row filter limits rows to `customer_id` equal to the caller's; write the caller's own items in the consent and subject-request intake tables (`dynamodb:LeadingKeys` = `${aws:PrincipalTag/CustomerId}`) | Act without `CustomerId` or source identity (explicit deny); read another customer's rows; write any other table; grant | CC6.1, CC6.7, P4.1, P5 |
-| `agent-employee-data-<tenant>` | The context-token OIDC provider, employee class audience only, with `AgentClass = employee` and a source identity starting `emp.` | Be the carrier role: Lake Formation applies the grants made to the employee's `group:` names, which mirror their permission sets' grants exactly; use the tenant's agent Athena workgroup | Hold any Lake Formation grant itself; act without a source identity; grant; reach another tenant's workgroup (`aws:ResourceTag/Tenant`) | CC6.1, CC6.3, CC6.7 |
-| `agent-platform-data-<tenant>-<platform>` | The context-token OIDC provider, platform class audience only, with `PlatformId` equal to `<platform>` | Read data tagged `tenant = <tenant>, platform = <platform>` through `workload:` grants (row filter on `platform_id` in shared tables); write that platform's write-back tables | Read another platform's data or PII not in its data contract; write curated or consumption zones; grant | CC6.1, CC6.7, C1.1 |
+| `agent-customer-data-<tenant>` | The context-token OIDC provider, with `aud` one of the customer class's registered applications, with `CustomerId`, `AgentClass = customer` and a source identity starting `cust.` | Read consumption data products through Lake Formation, where an attribute row filter limits rows to `customer_id` equal to the caller's; write the caller's own items in the consent and subject-request intake tables (`dynamodb:LeadingKeys` = `${aws:PrincipalTag/CustomerId}`) | Act without `CustomerId` or source identity (explicit deny); read another customer's rows; write any other table; grant | CC6.1, CC6.7, P4.1, P5 |
+| `agent-employee-data-<tenant>` | The context-token OIDC provider, with `aud` one of the employee class's registered applications, with `AgentClass = employee` and a source identity starting `emp.` | Be the carrier role: Lake Formation applies the grants made to the employee's `group:` names, which mirror their permission sets' grants exactly; use the tenant's agent Athena workgroup | Hold any Lake Formation grant itself; act without a source identity; grant; reach another tenant's workgroup (`aws:ResourceTag/Tenant`) | CC6.1, CC6.3, CC6.7 |
+| `agent-platform-data-<tenant>-<platform>` | The context-token OIDC provider, with `aud` one of the platform class's registered applications, with `PlatformId` equal to `<platform>` | Read data tagged `tenant = <tenant>, platform = <platform>` through `workload:` grants (row filter on `platform_id` in shared tables); write that platform's write-back tables | Read another platform's data or PII not in its data contract; write curated or consumption zones; grant | CC6.1, CC6.7, C1.1 |
 
 One platform data-access role per platform is practical because platforms
 are few; customers are many, so the customer role is shared and the row
@@ -344,13 +363,20 @@ Existing roles take on the agent duties:
   claim decides their Lake Formation access. The synthetic employees are
   the existing personas.
 - **Platforms** are app clients of the tenant's platform Cognito user pool
-  (machine clients, client credentials with `private_key_jwt`). A pre token
+  (machine clients, client credentials authenticated with a client secret
+  by `client_secret_basic`, the method Cognito supports). The secret is
+  handed to the platform out of band and rotated by the tenant deployer by
+  replacing the app client at least every 90 days. A pre token
   generation trigger adds `platform_id`; the owner comes from the
   registry, never from the platform. Platform data carries an LF-tag
   `platform` set by the tenant deployer from the data contracts. The
   synthetic platform is `c360-crm`, a CRM application.
 - **Context-token issuers.** One issuer and one KMS signing key per class
-  and tenant, each registered as an IAM OIDC identity provider. The
+  and tenant, each registered as an IAM OIDC identity provider whose
+  client ID list holds the audiences of that class's registered
+  applications (generated from the registry). Each data-access role's trust
+  policy allows the same list in `<issuer>:aud`, so a per-application
+  context token is accepted only by its own class's roles. The
   issuer's discovery document and JWKS are published at a public HTTPS
   location (an S3 bucket behind CloudFront), because STS fetches them.
 
@@ -370,7 +396,8 @@ Existing roles take on the agent duties:
 - **IAM:** machine roles; GitHub OIDC trust conditions scoped by repository
   and environment; permissions boundaries on every role that can create
   roles.
-- **Lake Formation:** `platform-deployer` is the single data lake admin;
+- **Lake Formation:** `platform-deployer` and the tenant deployers are the
+  data lake admins, none of them able to read data (SOD-3);
   `Auditor` is the read-only admin; all tenant grants are LF-tag expressions
   (`tenant`, `zone`, `sensitivity`, `regulation`) written in Cedar and
   deployed by the tenant deployer.
@@ -379,11 +406,17 @@ Existing roles take on the agent duties:
   module's own setup.
 - **SageMaker Unified Studio:** `DomainOwner` for the domain; tenant roles as
   project owners and contributors; subscription approval by stewards.
-- **CloudTrail and logging (bootstrap):** one management-events trail with
-  log file integrity validation; an S3 log bucket with SSE-S3 encryption, a
-  bucket policy denying changes to everyone except `LogAdmin` and
-  `BreakGlass`, and Object Lock in governance mode so it can still be removed
-  by hand.
+- **CloudTrail and logging (bootstrap):** one trail with log file
+  integrity validation; an S3 log bucket with SSE-S3 encryption, a bucket
+  policy denying changes to everyone except `LogAdmin` and `BreakGlass`,
+  and Object Lock in governance mode so it can still be removed by hand.
+  The trail records management events, plus data events from advanced
+  event selectors: object deletes in the log bucket (to see governance
+  retention bypass), and, in the agent phase, S3 and S3 Tables object
+  reads and writes in the lake buckets, DynamoDB item writes in the
+  agents' tables, and Lambda invocations of gateway targets, as the
+  traceability in section 6a needs. Data events cost only while events
+  occur, so they add nothing while the environment is down.
 - **Amazon Bedrock AgentCore (later phase):** one Gateway per agent class
   per tenant, with a `CUSTOM_JWT` authorizer (the tenant's customer Cognito
   user pool for customer agents, Entra ID for employee agents, the tenant's
@@ -400,7 +433,9 @@ Existing roles take on the agent duties:
   attribute row filters for agent access.
 - **Alerts:** EventBridge rules on IAM and Identity Center changes, Lake
   Formation `PutDataLakeSettings` and `GrantPermissions`, CloudTrail
-  `StopLogging`, any BreakGlass sign-in, and (later phase) any change to an
+  `StopLogging`, log bucket `PutBucketPolicy`, `DeleteBucketPolicy` and
+  `PutObjectLockConfiguration`, any object delete in the log bucket that
+  bypasses governance retention, any BreakGlass sign-in, and (later phase) any change to an
   AgentCore gateway, target, interceptor, policy engine, IAM OIDC provider
   or context-token key made by anyone but a tenant deployer, any `kms:Sign`
   with a context-token key by anyone but its interceptor, and any agent
@@ -412,16 +447,17 @@ Existing roles take on the agent duties:
 |----|------|----------------------|
 | R-1 | One maintainer approves their own changes (CC8.1) | Protected environments with a required reviewer; no admin bypass; all changes through PRs and workflow runs; workflow run history joined to CloudTrail `AssumeRoleWithWebIdentity` events as evidence |
 | R-2 | No organization SCPs, so an IAM admin could override controls | Permissions boundaries; explicit denies on audit resources; no standing human admin; alerts on IAM and Lake Formation admin changes |
-| R-3 | Logs live in the same account as operators | Integrity validation; deny rules; Object Lock (governance mode); alerts on `StopLogging` and bucket policy changes |
+| R-3 | Logs live in the same account as operators, and `LogAdmin`, which manages the bucket policy, could grant itself `s3:BypassGovernanceRetention` and delete locked evidence | Accepted for an ephemeral, synthetic-data environment: governance mode is chosen so the bucket can be removed by hand. Integrity validation; deny rules for everyone else; Object Lock (governance mode); alerts on `StopLogging`, bucket policy and Object Lock configuration changes, and on every delete that bypasses retention |
 | R-4 | The workstation administrator used for the first bootstrap and its removal is unrestricted | Used only for those two steps; every use visible in CloudTrail |
 | R-5 | Ephemeral environment cannot show controls operating over time | The repository models the controls and generates evidence on each apply; no Type II claim |
 | R-6 | Identity objects are created outside the repository and can drift from the manifest | Bootstrap fails on a missing permission set role; the access-review export compares Identity Center with the manifest |
-| R-7 | A prompt injection makes an agent request data or actions outside its human's scope | The model never holds credentials; Cedar limits tools per agent; the human's scope is signed into the context token from the validated token, not from tool input; Lake Formation and IAM enforce it against the human's identity; the agent cannot exceed what its human may do |
+| R-7 | A prompt injection makes an agent request data or actions outside its human's scope | The model never holds credentials; Cedar limits tools per agent; the human's scope is signed into the context token from the validated token, not from tool input; Lake Formation and IAM enforce it against the human's identity; a customer or employee agent cannot exceed what its human may do, and a platform agent cannot exceed its platform's registered data contract |
 | R-8 | Tool results leak into traces or logs that operators can read | Payload logging off or redacted (SOD-18); operator role has no access to trace payloads |
 | R-9 | The one account is in us-east-1 and the bootstrap trail, Identity Center and Entra ID are global or US-based, so sovereignty is only partial | Components serving a sovereign region keep data, inference, tools and application logs in its AWS Region; management-event metadata and identity remain outside it, and this is stated, not hidden (open questions Q-1 to Q-3) |
 | R-10 | A platform's own end user cannot be verified, so a platform action cannot be traced past the platform | The platform's accountable owner is the responsible human of record; the asserted `PlatformUser` is logged for joining with the platform's logs; the owner reviews the platform's activity report; an inactive owner suspends the platform |
-| R-11 | A stolen or misused context-token signing key could mint any human's identity | One KMS asymmetric key per class and tenant; only that interceptor's role may sign; five-minute tokens with a single audience; alert on any other `kms:Sign`; data-role trust is limited to one class's issuer and audience |
+| R-11 | A stolen or misused context-token signing key could mint any human's identity | One KMS asymmetric key per class and tenant; only that interceptor's role may sign; five-minute tokens with a single audience; alert on any other `kms:Sign`; data-role trust is limited to one class's issuer and its registered application audiences |
 | R-12 | An employee agent outlives the employee's entitlement | Each request carries the employee's current groups from a fresh Entra token; removal from a group or from Entra ends the agent's access at the next token; group access reviews cover agent use |
+| R-13 | One operator signs in as every synthetic persona, including conflicting ones such as steward and PII analyst | The personas demonstrate each role boundary and produce per-persona evidence; no claim is made that separate people hold conflicting roles. A real deployment staffs them with different people |
 
 ## 9. Evidence Generated as Code (CC6.2, CC6.3)
 

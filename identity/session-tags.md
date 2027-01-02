@@ -19,7 +19,7 @@ control:
   grants to each permission set's `AWSReservedSSO_*` role (that is why every
   tenant role and regional analyst has its own permission set).
 - **Session tags** restrict the IAM-level resources around the data: a
-  tenant's Athena workgroup, its query results location, its Unified Studio
+  persona's Athena workgroup, its query results location, its Unified Studio
   project resources and its secrets. A user whose `Tenant` tag does not
   match a resource's `Tenant` tag is denied, even if a permission set is
   assigned by mistake.
@@ -85,15 +85,29 @@ In the Microsoft Entra admin center:
 
 ### 3.4 Write permission set policies with `aws:PrincipalTag`
 
-Add conditions to each tenant permission set. Example for the Athena
-workgroup and its results location:
+**One workgroup per data-rights persona.** Lake Formation does not govern
+stored query results, so personas with different row and column rights
+must never share a workgroup or a results location. Each tenant permission
+set that queries data (`analyst-<region>`, `pii-analyst`, `privacy-ops`)
+gets its own Athena workgroup, named `<tenant>-<persona>-<region>` (for
+example `c360-analyst-us`, `c360-pii-analyst-all`). Each workgroup:
+
+- is tagged `Tenant`, `Persona` and `Region`;
+- has its own results prefix,
+  `s3://<results-bucket>/<tenant>/<persona>/<region>/`;
+- has `EnforceWorkGroupConfiguration = true`, so a query cannot choose
+  another results location.
+
+**Policy for each tenant permission set.** The template below is rendered
+once per permission set, with `{tenant}` replaced by its literal tenant
+key:
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "UseOwnTenantWorkgroup",
+      "Sid": "UseOwnPersonaWorkgroup",
       "Effect": "Allow",
       "Action": [
         "athena:StartQueryExecution",
@@ -105,40 +119,111 @@ workgroup and its results location:
       "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
       "Condition": {
         "StringEquals": {
+          "aws:ResourceTag/Tenant": "${aws:PrincipalTag/Tenant}",
+          "aws:ResourceTag/Persona": "${aws:PrincipalTag/Persona}",
+          "aws:ResourceTag/Region": "${aws:PrincipalTag/Region}"
+        }
+      }
+    },
+    {
+      "Sid": "ReadOwnResultsPrefix",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::<results-bucket>/${aws:PrincipalTag/Tenant}/${aws:PrincipalTag/Persona}/${aws:PrincipalTag/Region}/*"
+    },
+    {
+      "Sid": "DenyOtherTenantOrPersonaWorkgroups",
+      "Effect": "Deny",
+      "Action": "athena:*",
+      "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
+      "Condition": {
+        "StringNotEquals": {
           "aws:ResourceTag/Tenant": "${aws:PrincipalTag/Tenant}"
         }
       }
     },
     {
-      "Sid": "DenyWithoutTenantTag",
+      "Sid": "DenyOtherPersonaWorkgroups",
+      "Effect": "Deny",
+      "Action": "athena:*",
+      "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:ResourceTag/Persona": "${aws:PrincipalTag/Persona}"
+        }
+      }
+    },
+    {
+      "Sid": "BindPermissionSetToItsTenant",
       "Effect": "Deny",
       "Action": "*",
       "Resource": "*",
       "Condition": {
-        "Null": { "aws:PrincipalTag/Tenant": "true" }
+        "StringNotEquals": { "aws:PrincipalTag/Tenant": "{tenant}" }
       }
     }
   ]
 }
 ```
 
-The second statement denies everything to a session that arrives without a
-`Tenant` tag, so a broken claim configuration fails closed.
+- **`UseOwnPersonaWorkgroup` and `ReadOwnResultsPrefix`** allow only the
+  persona's own workgroup and results prefix.
+- **The explicit denies** (`DenyOther...`) block another tenant's or
+  persona's workgroup, even if another policy in the same permission set,
+  such as a broad managed policy, would allow it. They are scoped to
+  workgroup ARNs, which always carry the tags, so untaggable actions are
+  not blocked.
+- **Results prefixes** are protected by the results bucket's policy, because
+  S3 does not evaluate resource tags on objects. In a bucket policy,
+  `NotResource` covers only that bucket's objects:
 
-For regional analysts, add `"aws:ResourceTag/Region":
-"${aws:PrincipalTag/Region}"` where a resource is regional, and allow
-`Region = all` only for non-regional personas.
+  ```json
+  {
+    "Sid": "DenyOtherPersonaResults",
+    "Effect": "Deny",
+    "Principal": "*",
+    "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+    "NotResource": "arn:aws:s3:::<results-bucket>/${aws:PrincipalTag/Tenant}/${aws:PrincipalTag/Persona}/${aws:PrincipalTag/Region}/*",
+    "Condition": { "Null": { "aws:PrincipalTag/Persona": "false" } }
+  }
+  ```
+
+  It applies to every session that carries a `Persona` tag, whatever its
+  IAM policies allow.
+- **`BindPermissionSetToItsTenant`** rejects any session whose `Tenant` tag
+  is not this permission set's own tenant. If a `c360` user is assigned
+  another tenant's permission set by mistake, the session is denied
+  outright. A workgroup-tag comparison alone would let it through, with
+  the other tenant's Lake Formation grants. This statement also denies a
+  session with no `Tenant` tag at all, so a broken claim configuration
+  fails closed.
+
+Platform permission sets, which have `Tenant = platform`, use the same
+statement with `{tenant}` set to `platform`.
 
 ## 4. Verification
+
+The test fixture creates what the checks need, because the first release
+has only the `c360` tenant: a workgroup `zz-isolation-test` tagged
+`Tenant = isolation-test`, `Persona = analyst` and `Region = us`, with its
+own results prefix. The fixture is created by apply only when the test
+fixture is enabled, and destroyed with the tenant stack.
 
 1. Sign in as each synthetic user and check, in CloudTrail, that the
    `AssumeRoleWithSAML` event for the session carries the expected
    `principalTags`.
-2. As `c360.analyst.us`, starting a query in another tenant's workgroup is
+2. **Positive control:** as `c360.analyst.us`, a query in
+   `c360-analyst-us` succeeds and its results are readable. Without this,
+   a general access failure would look like isolation.
+3. As `c360.analyst.us`, a query in `zz-isolation-test` (another tenant)
+   and in `c360-pii-analyst-all` (another persona) is denied, and reading
+   the `c360/pii-analyst/all/` results prefix is denied.
+4. Assign `c360.analyst.us` a test permission set rendered with
+   `{tenant} = isolation-test`: every action in that session is denied by
+   `BindPermissionSetToItsTenant`.
+5. Temporarily clear a test user's `extensionAttribute1`: every action is
    denied.
-3. Temporarily clear a test user's `extensionAttribute1`: every action is
-   denied by `DenyWithoutTenantTag`.
-4. The access-review export (docs/roles.md section 9) includes each
+6. The access-review export (docs/roles.md section 9) includes each
    persona's session tags next to its group memberships.
 
 ## 5. Agent Sessions (Later Phase)

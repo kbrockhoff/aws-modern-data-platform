@@ -132,17 +132,35 @@ author can afford to run often.
 - **CDC:** pgaurora's built-in change data capture with
   `cdc_config.mode = "dms"`: the `cdc_replicator` user and publication, a
   `dms.t3.small` single-AZ replication instance, a Kinesis stream, and Data
-  Firehose delivery into an append-only Iceberg table (`cdc_raw_dms`) in the
-  tenant's raw-zone namespace. The table is created at apply, so the tenant
-  deployer can tag it in the same run. With
+  Firehose delivery into an append-only Iceberg table (`cdc_raw_dms`) in a
+  **CDC namespace of its own**, `<tenant>_cdc` in the raw-zone table
+  bucket. The platform stack owns that namespace as an explicit
+  `aws_s3tables_namespace` and passes it to pgaurora as
+  `cdc_config.namespace`, so pgaurora never creates it and the lakehouse
+  `modules/tenant`, which creates a namespace named after the tenant in
+  each zone, never collides with it. dbt reads `<tenant>_cdc.cdc_raw_dms`
+  and writes the tenant's own namespaces. The table is created at apply, so
+  the tenant deployer can tag it in the same run. With
   `catalog_access = "lake_formation"` the module grants the Firehose role
   `ALL` on the table, so it runs under the platform deployer (a Lake
   Formation admin). `remove_tables_on_destroy = true`, so destroy leaves no
-  raw table behind.
+  raw table behind. **Destroy order:** the tenant stacks go first and delete
+  only their own namespaces, which never hold the CDC table. The platform
+  stack then destroys pgaurora, which removes `cdc_raw_dms`, and only then
+  the `<tenant>_cdc` namespace, which depends on it.
 - **Lakehouse:** `terraform-aws-lakehouse`: S3 Tables (Iceberg), Lake
-  Formation with LF-tags, Athena workgroup per tenant.
+  Formation with LF-tags, and one Athena workgroup and results prefix per
+  data-rights persona of each tenant (for example `c360-analyst-us`,
+  `c360-pii-analyst-all`), because Lake Formation does not govern stored
+  query results ([identity/session-tags.md](identity/session-tags.md)).
 - **Transformations:** dbt on Athena for raw → curated → consumption. dbt
-  builds lakehouse tables only, never Redshift models.
+  builds lakehouse tables only, never Redshift models. Apply runs a full
+  build once, then the tenant stack creates an **EventBridge Scheduler**
+  schedule (every 5 minutes while the environment is up) that runs an
+  incremental dbt build in a CodeBuild project under the `dbt-<tenant>`
+  role, so CDC changes reach the consumption zone within minutes (success
+  criterion 2). It is an in-account schedule, not a GitHub workflow, and
+  destroy removes it with the tenant stack.
 - **Warehouse:** `terraform-aws-redshift`, Redshift Serverless at minimum base
   capacity with RPU usage limits, always deployed. Redshift stores no
   tables of its own: it only reads the consumption zone through the
@@ -165,10 +183,15 @@ author can afford to run often.
 - Each tenant lives in `tenants/<name>/` with its ODPS/ODCS data product
   specs, Cedar policies, dbt project, synthetic data generator and its own
   Terraform stack.
-- The tenant stack uses the lakehouse `modules/tenant` and the Unified Studio
+- The tenant stack uses the lakehouse `modules/tenant`, pinned to
+  `terraform-aws-lakehouse` v0.6.0 with `verify_deployer_admin` left at its
+  default `true`, and the Unified Studio
   project submodule. It is deployed by the tenant deployer role, which cannot
   change platform resources and is the only principal that applies the
-  tenant's LF-tags, from its specs.
+  tenant's LF-tags, from its specs. As the module requires, the tenant
+  deployer is a Lake Formation data-lake admin, listed by the platform stack
+  in the data-lake settings; an IAM deny on data access keeps it from
+  reading data ([docs/roles.md](docs/roles.md) SOD-3).
 - Each tenant gets the per-tenant roles in [docs/roles.md](docs/roles.md)
   section 6 (data owner, steward, data engineer, analyst, PII analyst,
   privacy operations), with analysts split into one role per region
@@ -223,15 +246,19 @@ Candidate bootstrap resources:
   holding the bootstrap state and the platform and tenant state under
   separate keys.
 - Lookups (not creation) of the `AWSReservedSSO_*` roles for every
-  permission set in [identity/prerequisites.yaml](identity/prerequisites.yaml),
-  failing if one is missing.
+  first-release permission set in
+  [identity/prerequisites.yaml](identity/prerequisites.yaml) (the top-level
+  `permission_sets`, not the later-phase `agents` block, which has
+  `checked_by_bootstrap: false`), failing if one is missing.
 - The BreakGlass IAM role, which works even if federation fails.
-- The audit trail: a management-events CloudTrail trail with log file
-  integrity validation, and its log bucket (SSE-S3, deny rules for all but
+- The audit trail: a CloudTrail trail with log file integrity validation,
+  recording management events plus the data events listed in
+  [docs/roles.md](docs/roles.md) section 7, and its log bucket (SSE-S3, deny rules for all but
   LogAdmin and BreakGlass, Object Lock in governance mode), so the evidence
   of every apply and destroy survives.
 - EventBridge alert rules on IAM, Identity Center, Lake Formation admin and
-  CloudTrail changes, and on BreakGlass use.
+  CloudTrail changes, on log bucket policy and Object Lock changes and
+  retention-bypassing deletes, and on BreakGlass use.
 - AWS Budget and its alerts (the safety net for a forgotten environment,
   so it must outlive every destroy).
 
