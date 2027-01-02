@@ -86,8 +86,9 @@ groups:
 
 # Regional analysts get their own groups and permission sets, so each has
 # its own AWSReservedSSO_* role that a Lake Formation row filter can target.
-# Regions in sovereign_regions are served to agents only by the sovereign
-# agent class (docs/roles.md section 6a). Human analysts are unaffected.
+# Regions in sovereign_regions are served to agents only by components
+# deployed in their AWS Region, for every agent class (docs/roles.md
+# section 6a, SOD-19). Human analysts are unaffected.
 # Assumption pending open question Q-1: eu is sovereign, in eu-central-1.
 tenants:
   - key: c360
@@ -140,42 +141,61 @@ session_tags:
 # Bootstrap does NOT check for anything in this block yet. The identity
 # administrator creates these only when the agent phase starts.
 #
-# Agents reach data only through an Amazon Bedrock AgentCore Gateway, one
-# per agent class per tenant. Agent machine roles (runtime, gateway,
-# interceptor, reader) are IAM roles created by the tenant stack, not here.
-# Customers are NOT workforce identities: they live in a Cognito user pool
-# created by the tenant stack and never enter Entra ID or Identity Center.
+# Every agent acts on behalf of one human, who is responsible for its
+# actions. Agents reach data only through an Amazon Bedrock AgentCore
+# Gateway, one per agent class per tenant. The gateway exchanges the user's
+# token for a signed context token; applications behind it run under their
+# own roles and use that token (AssumeRoleWithWebIdentity) to get a data
+# session whose source identity, session tags and trusted identity
+# propagation identity name the human. Agent machine roles, the customer
+# and platform Cognito user pools and the context-token issuers are created
+# by the tenant stack, not here. Customers and platforms never enter Entra
+# ID or Identity Center.
 agents:
   phase: later
   checked_by_bootstrap: false
 
   classes:
-    - { class: tenant,    idp: entra-id,             acts_for: tenant organization,         scope: "one non-sovereign region, non-PII, consented rows" }
-    - { class: sovereign, idp: entra-id,             acts_for: tenant organization,         scope: "one sovereign region, non-PII, consented rows; all components in its AWS Region" }
-    - { class: customer,  idp: tenant-cognito-pool,  acts_for: one end customer,            scope: "that customer's own records, including their own PII" }
+    - { class: customer, idp: tenant-customer-cognito-pool, acts_for: one end customer,      responsible_human: the customer,                  scope: "that customer's own records and actions on them, including their own PII" }
+    - { class: employee, idp: entra-id (on-behalf-of),      acts_for: one workforce user,    responsible_human: the employee,                  scope: "exactly the employee's own group grants, intersected with the agent's registration" }
+    - { class: platform, idp: tenant-platform-cognito-pool, acts_for: one software platform, responsible_human: "the platform's accountable owner (a workforce user)", scope: "data tagged platform=<id> and that platform's write-back tables" }
 
-  # Entra ID app registrations, one per tenant and sovereign agent. Each
-  # gateway exposes its own app ID URI, which is the token audience; Cedar
-  # matches the caller's azp claim against the tenant's agent registry
-  # (tenants/<name>/agents.yaml, later).
+  # Entra ID app registrations, one per employee agent. The employee signs
+  # in to the agent, which requests an on-behalf-of token for the employee
+  # gateway's app ID URI. The token must include the user's group claims
+  # (groups assigned to the application), because the context token's
+  # groups decide Lake Formation access. Cedar matches the azp claim against
+  # the tenant's agent registry (tenants/<name>/agents.yaml, later).
   app_registrations:
     naming: "mdp-{tenant}-agent-{agent}"
+    token: delegated (scp required; app-only tokens rejected)
+    optional_claims: [groups]
     gateway_audiences:
-      - "api://mdp-{tenant}-gateway-tenant"
-      - "api://mdp-{tenant}-gateway-sovereign-{region}"
+      - "api://mdp-{tenant}-gateway-employee"
     synthetic:
-      - { name: mdp-c360-agent-insights-us, class: tenant,    tenant: c360, region: us }
-      - { name: mdp-c360-agent-insights-eu, class: sovereign, tenant: c360, region: eu }
+      - { name: mdp-c360-agent-assistant, class: employee, tenant: c360 }
+  # The existing synthetic personas are the employees an employee agent acts
+  # for: an agent acting for c360.analyst.us sees what that persona sees.
 
-  # Human role for agent operations: metrics and health only, no payloads.
+  # Platforms: not Entra objects. Declared here so the accountable owner is
+  # a real, reviewable workforce identity.
+  platforms:
+    synthetic:
+      - { platform_id: c360-crm, tenant: c360, region: us, accountable_owner: c360.platform.owner }
+
   permission_sets:
     - name: "mdp-{tenant}-agent-operator"
-      summary: AgentCore gateway, runtime and interceptor metrics and health for own tenant; disable an agent registration; no prompts, tool payloads, policy changes or data reads.
+      summary: AgentCore gateway, runtime, interceptor and application metrics and health for own tenant; disable an agent or platform registration; no prompts, tool payloads, policy changes or data reads.
+      session_duration: PT4H
+    - name: "mdp-{tenant}-platform-owner"
+      summary: Accountable owner of platform registrations; read own platforms' activity reports (no payloads); no data reads.
       session_duration: PT4H
   groups:
     per_tenant:
       - { name: "mdp-{tenant}-agent-operator", permission_set: "mdp-{tenant}-agent-operator" }
+      - { name: "mdp-{tenant}-platform-owner", permission_set: "mdp-{tenant}-platform-owner" }
   synthetic_users:
     - { persona: c360.agent.operator, groups: [mdp-c360-agent-operator], tags: { Tenant: c360, Region: all, Persona: agent-operator } }
-  # When this block is activated, add agent-operator to session_tags
-  # Persona values above.
+    - { persona: c360.platform.owner, groups: [mdp-c360-platform-owner], tags: { Tenant: c360, Region: all, Persona: platform-owner } }
+  # When this block is activated, add agent-operator and platform-owner to
+  # the session_tags Persona values above.

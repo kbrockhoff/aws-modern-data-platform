@@ -1,7 +1,7 @@
 # Role Catalog: SOC 2 Platform, Tenant and Agent Roles
 
 **Status:** Draft
-**Date:** 2026-12-26 (revised 2027-01-01: AI agent roles, section 6a)
+**Date:** 2026-12-26 (revised 2027-01-02: customer, employee and platform agent roles, section 6a)
 **Owner:** Kevin Brockhoff
 **Related:** [intent.md](../intent.md) sections 6a, 6b and 6e;
 [identity/prerequisites.yaml](../identity/prerequisites.yaml)
@@ -43,9 +43,11 @@ Descriptions are paraphrased; check the AICPA text before quoting.
 | Who sets LF-tags on tenant tables | **The tenant deployer only**, from the ODCS specs and Cedar policies, through a reviewed PR. Stewards approve the PR but hold no tagging rights. |
 | Audit logging | **In bootstrap.** A management-events CloudTrail trail with log file integrity validation, and its log bucket, live in the bootstrap stack and survive every destroy. |
 | Session tags (ABAC) | `Tenant`, `Region` and `Persona` session tags sent from Entra ID as SAML claims, used in permission set policies as defense in depth around Lake Formation. See [identity/session-tags.md](../identity/session-tags.md). |
-| Agent access | **Only through an AgentCore Gateway**, one gateway per agent class per tenant, each with its own authorizer, Cedar policy engine in `ENFORCE` mode and reader roles (section 6a). Agent runtimes hold no data rights. |
-| Per-customer data for agents | **A serving table keyed by customer**, with `dynamodb:LeadingKeys` bound to a `CustomerId` session tag, because Lake Formation row filters cannot be parameterized per caller. |
-| Sovereign regions | **Served only by the sovereign agent class**, with every component and the data in the sovereign AWS Region. Tenant agents never see sovereign rows. |
+| Agent classes | **Customer, employee and platform agents**, each acting on behalf of one human: the customer, the employee, or the platform's accountable owner (section 6a). |
+| Agent access | **Only through an AgentCore Gateway**, one gateway per agent class per tenant, each with its own authorizer, Cedar policy engine in `ENFORCE` mode, interceptor and signing key. Agent runtimes and the applications behind the gateway run under their own roles and hold no data rights. |
+| Identity propagation | **Token exchange to a signed context token, then `AssumeRoleWithWebIdentity`.** The data session carries the human as STS source identity, as session tags and as an enhanced trusted identity propagation identity, so Lake Formation authorizes the human and CloudTrail records them at every hop. The user's own token is never passed through. |
+| Per-customer data for agents | **A Lake Formation row filter on the caller's `customer_id` attribute** (enhanced trusted identity propagation), so one shared role serves every customer. Fallback if attribute filters do not fit: a serving table keyed by customer with `dynamodb:LeadingKeys` (open question Q-6). |
+| Sovereign regions | **Served only by components deployed in the sovereign AWS Region**, for every agent class, with in-Region models only. |
 | Identity Center to Lake Formation bridge | Each human role gets its own permission set, per tenant for tenant roles (`mdp-<tenant>-<role>`). The lakehouse module receives the resulting `AWSReservedSSO_*` role ARNs as its tenant principals, so no extra IAM roles are needed. Trusted identity propagation records the individual user in CloudTrail where the service supports it (Unified Studio, Athena through Unified Studio, Redshift). |
 
 ## 3. Separation-of-Duties Rules
@@ -67,13 +69,15 @@ deployed grants.
 | SOD-9 | Access to PII columns is a separate role, approved by the steward and reviewed more often than ordinary analyst access. |
 | SOD-10 | Machine roles are scoped to one tenant and one zone direction (CDC writes raw only; dbt never grants). |
 | SOD-11 | BreakGlass is sealed, outside Identity Center, and every use raises an alert and needs a review. |
-| SOD-12 | Agent runtimes hold no data rights. Agents reach data only through their gateway, using reader roles that only that gateway's interceptor can assume. |
-| SOD-13 | Each agent class has its own gateway, authorizer audience, interceptor and reader roles. A token for one class is rejected by every other gateway, and no interceptor can assume another class's reader role. |
-| SOD-14 | Agent reader roles never write or grant. Tenant and sovereign agents never see PII; the customer agent sees PII only in the authenticated customer's own records. |
-| SOD-15 | Sovereign regions are served only by sovereign-class components, which deny every AWS Region but the sovereign one and use in-Region models only. |
-| SOD-16 | A customer agent's customer identity comes only from the validated token, set by the interceptor as a session tag and enforced by IAM; tool input cannot change it. |
-| SOD-17 | Agent registrations, tool catalogs, Cedar policies and gateway settings change only through reviewed PRs applied by the tenant deployer; policy engines run in `ENFORCE` mode only. No human role can change them in the console. |
+| SOD-12 | Agent runtimes, gateways, interceptors and the applications behind the gateway hold no data rights. Data is reached only through a data session created from a context token for one human. |
+| SOD-13 | Each agent class has its own gateway, authorizer issuer and audience, interceptor, context-token signing key and data-access roles. A token for one class is rejected by every other gateway, and no interceptor can sign for another class. |
+| SOD-14 | An agent's effective scope is the intersection of its human's scope and its registration. Customer agents: that customer's own records. Employee agents: the employee's own group grants, proven identical to their permission sets' grants. Platform agents: that platform's data and write-back tables only. Data-access roles never grant and hold no Lake Formation grants of their own. |
+| SOD-15 | No action without a responsible human. Every data session has an STS source identity naming the customer, the employee or the platform's accountable owner; data-access roles deny sessions without one. |
+| SOD-16 | The human's identity and scope attributes come only from validated tokens and the registry, signed into the context token by the interceptor. Tool input, model output and application code cannot set or change them. |
+| SOD-17 | Agent and platform registrations, tool catalogs, Cedar policies, signing keys and gateway settings change only through reviewed PRs applied by the tenant deployer; policy engines run in `ENFORCE` mode only. No human role can change them in the console. |
 | SOD-18 | Agent operators see metrics, not payloads: prompts, tool inputs and tool results are not logged, or are redacted before any operator-readable log. |
+| SOD-19 | A sovereign region is served only by components deployed in its AWS Region, which deny every other AWS Region and use in-Region models only. |
+| SOD-20 | No token passthrough. The user's token ends at the gateway; every application receives a context token with its own audience. |
 
 ## 4. Platform Machine Roles (IAM)
 
@@ -136,128 +140,219 @@ section fixes their roles now so that the Cedar policies, the Lake Formation
 grants and the SOD checks are designed with them. Nothing here is created in
 the first release, and bootstrap does not check for these identities yet.
 
-Agents retrieve data only through an **Amazon Bedrock AgentCore Gateway**,
-which exposes tenant data products to agents as MCP tools. No agent holds
-data rights of its own (SOD-12).
+Every agent acts **on behalf of one human**. It reaches data only through
+an **Amazon Bedrock AgentCore Gateway**, which exposes tenant applications
+to agents as MCP tools. The applications behind the gateway run under their
+own IAM roles, which hold no data rights (SOD-12). The initiating human's
+identity and attributes travel with every request, through every hop to the
+data. As a result every action, read or write, is traceable to a
+**responsible human** (SOD-15).
 
 ### 6a.1 Agent Classes
 
-| Class | Acts for | Sees | Authenticated by | Where it runs |
-|-------|----------|------|------------------|---------------|
-| **Tenant agent** | The tenant organization (for example an insights agent for the Customer 360 team), not any one user | Consumption data products of its tenant, non-PII, consented rows, **one non-sovereign region** | Tenant workforce IdP (Entra ID app registration, client credentials) | us-east-1 |
-| **Sovereign tenant agent** | The tenant organization, for a sovereign region | As tenant agent, for **the sovereign region only** | As tenant agent, with its own app registration | Entirely inside the sovereign region's AWS Region: gateway, interceptor, targets, data, model inference and logs |
-| **Customer agent** | **One end customer** of the tenant (for example a self-service assistant) | That customer's own records only, including their own PII | Tenant customer IdP (an Amazon Cognito user pool per tenant), the customer's own access token | us-east-1, or the sovereign AWS Region when the customer's home region is sovereign |
+| Class | Acts for | Responsible human | May access and act on | Authenticated by |
+|-------|----------|-------------------|-----------------------|------------------|
+| **Customer agent** | One end customer of the tenant (for example a self-service assistant) | That customer | That customer's own records, including their own PII, and actions on them (for example consent changes, subject requests) | Tenant customer IdP (an Amazon Cognito user pool per tenant): the customer's own access token, issued to the agent's app client |
+| **Employee agent** | One workforce user (for example an analyst asking through an assistant) | That employee | Exactly the data and actions the employee is entitled to through their Entra groups, and nothing their groups do not grant | Entra ID: a delegated (on-behalf-of) token for the employee, issued to the agent's app registration. App-only tokens are rejected |
+| **Platform agent** | One software platform integrated with the tenant (for example a SaaS application that sends data to and receives data from the tenant) | The platform's **accountable owner**, a named workforce user of the tenant recorded in the platform's registration | Data that originates from or belongs to that platform (tagged `platform = <id>`), and actions on that platform's own write-back tables | Tenant platform IdP (a Cognito user pool per tenant for machine clients): client credentials with `private_key_jwt`, one app client per platform |
 
-An agent acting for one named **workforce** user (an analyst asking through
-an agent) is none of these classes. It would use trusted identity
-propagation, so Lake Formation evaluates the user's own grants; it is left
-for later.
+**Effective scope is an intersection.** An agent can do what its human may
+do **and** what the agent's registration allows (tools, read or write,
+models, region), and never more than either (SOD-14). An employee agent for
+`c360.analyst.us` sees what that analyst sees in Athena, or less.
 
-Customer 360's sovereign region is assumed to be `eu` (open question Q-1).
-Any region in a tenant's `sovereign_regions` list is served only by the
-sovereign class; tenant agents never see its rows.
+**The platform's own end users.** A platform may pass the identifier of its
+own user who triggered a request. It is recorded (`PlatformUser`) so the
+platform's logs can be joined to ours, but it is asserted by the platform,
+not verified, so it is never used for authorization. Responsibility rests
+with the accountable owner (risk R-10). A platform whose owner is no longer
+an active workforce user is suspended (CC6.2).
 
-### 6a.2 Request Path and Where Each Control Sits
+**Region.** Each request carries the human's region (the customer's home
+region, the employee's `Region` attribute, the platform's registered
+region). A region in the tenant's `sovereign_regions` list is served only
+by the gateway, applications and models deployed in its AWS Region
+(SOD-19). Customer 360's sovereign region is assumed to be `eu` (open
+question Q-1).
+
+### 6a.2 Identity Propagation: From the Human to the Data
 
 ```
-agent runtime ──MCP + JWT──▶ AgentCore Gateway (one per class)
-                              1. inbound JWT authorizer: issuer, audience
-                              2. AgentCore Policy (Cedar, ENFORCE): agent × tool
-                              3. REQUEST interceptor: assume reader role with
-                                 session tags taken from the validated token
-                              4. target (Lambda tool) with those credentials
-                                 ──▶ Lake Formation / Athena, or serving table
-                              5. RESPONSE interceptor: drop rows outside the
-                                 principal's scope, then return
+human ─▶ agent runtime ──MCP + user token──▶ AgentCore Gateway (one per class)
+                                              1. inbound JWT authorizer
+                                              2. AgentCore Policy (Cedar, ENFORCE)
+                                              3. REQUEST interceptor: token exchange
+                                                 ─▶ context token (aud = app)
+          app (own role, no data rights) ◀────┘
+            4. AssumeRoleWithWebIdentity(context token) ─▶ data session:
+               source identity = human, session tags, TIP user identity
+            5. Lake Formation / Athena / DynamoDB authorize the human
+            6. calls to other apps forward a new context token (aud = that app)
+          CloudTrail, gateway and app logs: human, agent, request id on every record
 ```
 
-1. **Inbound authorizer** (`CUSTOM_JWT`): each gateway trusts exactly one
-   issuer and one audience, so a token minted for one class is rejected by
-   the others (SOD-13).
+1. **Inbound authorizer** (`CUSTOM_JWT`). Each gateway trusts exactly one
+   issuer and one audience, so a token for one class is rejected by the
+   others (SOD-13). The token must name a human: a customer token with a
+   `customer_id` claim, an employee token with `oid` and `scp` (delegated),
+   or a platform token whose `client_id` is in the registry with an active
+   owner.
 2. **AgentCore Policy** (Cedar, compiled by `authorization-aidlc-tools`
-   from the tenant's Cedar policies): default deny; each registered agent is
-   permitted only the tools of its data products. Policies guard every JWT
-   claim with `hasTag`, because a `forbid` that reads a missing tag is
-   skipped.
-3. **REQUEST interceptor**: calls `sts:AssumeRole` with `sts:TagSession`
-   on the class's reader role, setting `Tenant`, `Region`, `AgentClass`,
-   `AgentId` and, for customers, `CustomerId` from the **validated token**.
-   For customer agents it also overwrites any customer identifier in the
-   tool input with the token's value, so the model cannot choose whose data
-   to read (SOD-16).
-4. **Target and data**: Lake Formation grants to the reader role decide
-   tables, columns and rows, as for human analysts. Customer data uses a
-   serving table keyed by customer, where IAM enforces the key (6a.3).
-5. **RESPONSE interceptor**: a second check that every returned row belongs
-   to the principal's tenant, region and, for customers, customer. It
-   never widens a result.
+   from the tenant's Cedar policies and the agent registry). Default deny;
+   each agent is permitted only its registered tools, with write tools
+   listed separately from read tools. Policies guard every JWT claim with
+   `hasTag`, because a `forbid` that reads a missing tag is skipped.
+3. **REQUEST interceptor: token exchange, never passthrough.** The user's
+   token is not forwarded to applications (SOD-20, as the MCP
+   authorization specification requires). The interceptor exchanges it
+   (OAuth 2.0 token exchange, RFC 8693, semantics) for a **context token**:
+   a JWT signed with its class's AWS KMS asymmetric key, valid for five
+   minutes, with the target application as audience. The token is built
+   only from the validated inbound token and the registry, never from tool
+   input, so the model cannot choose whose data is read (SOD-16). Its
+   claims are listed in 6a.3.
+4. **Application.** The target application runs under its own role,
+   `app-<tenant>-<app>`, which has no data rights. To touch data it calls
+   `sts:AssumeRoleWithWebIdentity` on its class's data-access role with the
+   context token. STS validates the signature against the context-token
+   issuer, which is an IAM OIDC identity provider, and produces a session
+   with:
+   - **source identity** set from the `https://aws.amazon.com/source_identity`
+     claim. It cannot be changed afterwards, persists across role chaining
+     and appears in every CloudTrail event of the session;
+   - **session tags** from the `https://aws.amazon.com/tags` claim
+     (`Tenant`, `Region`, `AgentClass`, `AgentId` and `CustomerId` or
+     `PlatformId`), marked transitive;
+   - **enhanced trusted identity propagation**: STS attaches the user (or,
+     for platforms, workload) identity and the mapped claims to the
+     session, so Lake Formation authorizes the human, not the role, and
+     CloudTrail records the user next to the role.
 
-### 6a.3 Machine Roles (IAM), per Tenant
+   The application cannot invent or change any of these: they are signed
+   by the interceptor. It can only relay them.
+5. **Data.** Lake Formation evaluates grants to the human: `group:` grants
+   for employees, attribute-based row filters for customers and `workload:`
+   grants for platforms (6a.4). The data-access roles hold **no Lake
+   Formation grants** of their own, because Lake Formation adds a carrier
+   role's grants to every user of that role.
+6. **Onward calls.** Inside AWS, an application passes work on with the
+   same data session, whose source identity and transitive tags follow it
+   through role chaining. To call another application it exchanges its
+   context token at the interceptor for one addressed to that application.
+   The exchange changes only the audience and a new `jti` linked to the
+   parent; it never changes the human, the agent or the scope.
+
+**Traceability.** Every record in the chain carries the same three keys:
+the responsible human (source identity), the agent (`AgentId`) and a
+request id (the context token's `jti`, propagated as the trace id). Gateway
+logs, application logs and CloudTrail data events can be joined on them, so
+an auditor can start from any S3 object read, Lake Formation credential
+vend or DynamoDB write and reach the human and the agent that caused it
+(CC7.2). Payloads stay out of operator-readable logs (SOD-18).
+
+### 6a.3 Context Token Claims
+
+| Claim | Customer agent | Employee agent | Platform agent |
+|-------|----------------|----------------|----------------|
+| `sub` (the human) | `customer_id` | Entra `oid` | accountable owner's Entra `oid` |
+| `act.sub` (the agent, RFC 8693) | agent app client id | agent app registration (`azp`) | platform app client id |
+| `https://aws.amazon.com/source_identity` | `cust.<customer_id>` | `emp.<oid>` | `emp.<owner oid>` |
+| `https://aws.amazon.com/tags` | `Tenant`, `Region`, `AgentClass=customer`, `AgentId`, `CustomerId` | `Tenant`, `Region`, `AgentClass=employee`, `AgentId` | `Tenant`, `Region`, `AgentClass=platform`, `AgentId`, `PlatformId` |
+| Identity for Lake Formation | user, with attribute `customer_id` | user, with `groups` (the employee's `mdp-` groups) | workload `platform:<id>` |
+| `platform_user` | — | — | the platform's asserted end user, if sent (recorded only) |
+| `aud`, `exp`, `jti` | target app, 5 minutes, request id | same | same |
+
+Source identity values stay within the STS limit of 64 characters and its
+character set. The platform agent's source identity is its owner, so
+CloudTrail shows a human for every platform action; `AgentClass` and
+`PlatformId` tell it apart from the owner's own work.
+
+### 6a.4 Machine Roles (IAM), per Tenant
 
 Created by the tenant stack (the tenant deployer), like the other tenant
-machine roles. `<class>` is `tenant`, `sovereign` or `customer`; `<region>`
-is a region in the tenant's `regions` list that is not sovereign; `<sov>` is
-one of its `sovereign_regions`.
+machine roles. `<class>` is `customer`, `employee` or `platform`.
 
 | Role | Trusted by | May | May not | Criteria |
 |------|-----------|-----|---------|----------|
-| `agent-runtime-<tenant>-<agent>` | AgentCore Runtime | Invoke the Bedrock models its registration allows; write its own logs and traces | Hold any Lake Formation grant, S3 data access or Athena access; reach any target except through its gateway | CC6.1 |
-| `agent-gateway-<tenant>-<class>` | AgentCore Gateway | Invoke its own interceptor and target Lambdas | Assume reader roles; read data | CC6.1 |
-| `agent-interceptor-<tenant>-<class>` | Lambda | `sts:AssumeRole` and `sts:TagSession` on its own class's reader roles only | Assume any other role; read data | CC6.3 |
-| `agent-reader-<tenant>-<region>` | The tenant-class interceptor role, only with `Tenant`, `Region`, `AgentClass = tenant` and `AgentId` session tags | Read consumption-zone data products, non-PII sensitivity, row filter for its region and consent (as `<tenant>-analyst-<region>`) | Write; grant; see PII columns, other regions, sovereign regions or non-consented rows | CC6.3, CC6.7, C1.1 |
-| `agent-sovereign-reader-<tenant>-<sov>` | The sovereign-class interceptor role, in the sovereign AWS Region only | As the tenant reader, for the sovereign region's data held in that AWS Region | Any action outside the sovereign AWS Region (`aws:RequestedRegion` deny); write; grant; see PII | CC6.3, CC6.7, C1.1 |
-| `agent-customer-reader-<tenant>` | The customer-class interceptor role, only with a `CustomerId` session tag | Read items of the customer serving table whose partition key equals `${aws:PrincipalTag/CustomerId}` | Act without a `CustomerId` tag (explicit deny); read any lakehouse table; write; grant | CC6.1, CC6.7, P5 |
+| `agent-runtime-<tenant>-<agent>` | AgentCore Runtime | Invoke the Bedrock models its registration allows; write its own logs and traces | Hold any Lake Formation grant, S3 data access, Athena or DynamoDB access; reach any application except through its gateway | CC6.1 |
+| `agent-gateway-<tenant>-<class>` | AgentCore Gateway | Invoke its own interceptor and its targets | Sign context tokens; assume data-access roles; read data | CC6.1 |
+| `agent-interceptor-<tenant>-<class>` | Lambda | `kms:Sign` with its own class's context-token key; read the agent and platform registry | Use any other key; assume any role; read data | CC6.3 |
+| `app-<tenant>-<app>` | The application's compute (Lambda, ECS task or AgentCore Runtime) | Run the application; write its own logs; read its own configuration. (`AssumeRoleWithWebIdentity` needs no permission of its own: the context token is the credential.) | Hold any data right; reach data except through a data session created from a context token | CC6.1 |
+| `agent-customer-data-<tenant>` | The context-token OIDC provider, customer class audience only, with `CustomerId`, `AgentClass = customer` and a source identity starting `cust.` | Read consumption data products through Lake Formation, where an attribute row filter limits rows to `customer_id` equal to the caller's; write the caller's own items in the consent and subject-request intake tables (`dynamodb:LeadingKeys` = `${aws:PrincipalTag/CustomerId}`) | Act without `CustomerId` or source identity (explicit deny); read another customer's rows; write any other table; grant | CC6.1, CC6.7, P4.1, P5 |
+| `agent-employee-data-<tenant>` | The context-token OIDC provider, employee class audience only, with `AgentClass = employee` and a source identity starting `emp.` | Be the carrier role: Lake Formation applies the grants made to the employee's `group:` names, which mirror their permission sets' grants exactly; use the tenant's agent Athena workgroup | Hold any Lake Formation grant itself; act without a source identity; grant; reach another tenant's workgroup (`aws:ResourceTag/Tenant`) | CC6.1, CC6.3, CC6.7 |
+| `agent-platform-data-<tenant>-<platform>` | The context-token OIDC provider, platform class audience only, with `PlatformId` equal to `<platform>` | Read data tagged `tenant = <tenant>, platform = <platform>` through `workload:` grants (row filter on `platform_id` in shared tables); write that platform's write-back tables | Read another platform's data or PII not in its data contract; write curated or consumption zones; grant | CC6.1, CC6.7, C1.1 |
 
-The sovereign class's runtime, gateway and interceptor roles also deny
-every AWS Region except the sovereign one, and may invoke only in-Region
-foundation models: no cross-Region or global inference profiles.
+One platform data-access role per platform is practical because platforms
+are few; customers are many, so the customer role is shared and the row
+limit comes from the caller's attribute. Every role that serves a sovereign
+region also denies every other AWS Region (`aws:RequestedRegion`) and may
+invoke only in-Region foundation models.
 
-**Why a serving table for customers.** Lake Formation row filters are static
-per principal, so they cannot express "rows where `customer_id` is the
-caller" for thousands of customers. The tenant publishes a
-`customer-self-service` output port (from its ODPS/ODCS specs) into a
-DynamoDB table keyed by `customer_id`, and the reader role's policy applies
-the `dynamodb:LeadingKeys` condition to the `CustomerId` session tag. The
-record-level control is then IAM, independent of the agent, the target's
-query and the model.
+**Employee grants mirror human grants.** `authorization-aidlc-tools`
+compiles each Cedar grant for a tenant group to two Lake Formation
+principals: the group's `AWSReservedSSO_*` role (for the human in Athena and
+Unified Studio) and `group:mdp-<tenant>-<role>` (for an agent acting for a
+member of that group). Its tests prove the two are identical, so an
+employee agent can never be granted what the employee's own role lacks
+(SOD-14).
 
-### 6a.4 Human Roles, per Tenant
+### 6a.5 Human Roles, per Tenant
 
 | Role | Lakehouse principal | May | May not | Synthetic user |
 |------|--------------------|-----|---------|----------------|
-| `<tenant>-agent-operator` | none | Read gateway, runtime and interceptor metrics, health and error counts; disable an agent registration in an incident | Read prompts, tool inputs or tool results (payload logging is off or redacted); change Cedar policies, tool catalogs or registrations; read data | `<tenant>.agent.operator` |
+| `<tenant>-agent-operator` | none | Read gateway, runtime, interceptor and application metrics, health and error counts; disable an agent or platform registration in an incident | Read prompts, tool inputs or tool results; change Cedar policies, tool catalogs or registrations; read data | `<tenant>.agent.operator` |
+| `<tenant>-platform-owner` | none | Be named as accountable owner of a platform registration; review that platform's activity report (who, what, when; no payloads); request its suspension | Read the platform's data through the platform's identity; change its registration outside a PR | `<tenant>.platform.owner` |
 
 Existing roles take on the agent duties:
 
-- **Data owner** approves which data products are exposed as tools, and to
-  which agent classes.
-- **Steward** approves each agent registration and its Cedar policy PR, as
-  for human access (SOD-8).
+- **Data owner** approves which data products and actions are exposed as
+  tools, and to which agent classes, and approves each platform's data
+  contract.
+- **Steward** approves each agent and platform registration and its Cedar
+  policy PR, as for human access (SOD-8).
 - **Tenant deployer** is the only identity that creates gateways, targets,
-  interceptors, policy engines and agent roles, from specs (SOD-17).
+  interceptors, signing keys, policy engines and agent roles, from specs
+  (SOD-17).
 - **Privacy ops** handles a customer's complaint about the customer agent
-  as a subject request.
+  as a subject request, using the traceability keys in 6a.2.
+- **Every employee** is responsible for what an employee agent does on
+  their behalf, as for their own queries; access reviews of their groups
+  cover both.
 
-### 6a.5 Agent Registrations and Customer Identities
+### 6a.6 Registrations and Identities
 
-- **Agent registry.** Each tenant declares its agents in its specs folder
-  (`tenants/<name>/agents.yaml`, later): agent id, class, region, IdP
-  client id, allowed tools and allowed models. Cedar policies, gateway
-  authorizer settings and reader-role trust conditions are generated from
-  it, so an agent that is not in the registry cannot call a tool.
-- **Tenant and sovereign agents** are Entra ID app registrations
+- **Agent registry.** Each tenant declares its agents and platforms in its
+  specs folder (`tenants/<name>/agents.yaml`, later): agent id, class,
+  region, IdP client id, allowed tools (read and write), allowed models
+  and, for platforms, platform id, data contract and accountable owner.
+  Cedar policies, gateway authorizer settings, data-role trust conditions
+  and platform grants are generated from it, so an agent or platform that
+  is not in the registry cannot call a tool.
+- **Customer agents** are app clients of the tenant's customer Cognito
+  user pool. Customers are not workforce identities and never enter Entra
+  ID or Identity Center. The pool holds synthetic customers generated from
+  the same seed as the golden customer records; a pre token generation
+  trigger adds `customer_id` and the home region to the access token.
+- **Employee agents** are Entra ID app registrations
   (`mdp-<tenant>-agent-<agent>`), created by the identity administrator and
   declared in [identity/prerequisites.yaml](../identity/prerequisites.yaml).
-  Each gateway has its own app ID URI as audience. Entra v2 tokens name the
-  calling app in `azp`, not `client_id`, so the gateway authorizer checks
-  the audience and Cedar matches `azp` against the registry.
-- **Customers** are not workforce identities and never enter Entra ID or
-  Identity Center. The tenant stack creates a Cognito user pool with
-  synthetic customers generated from the same seed as the golden customer
-  records. A pre token generation trigger adds `customer_id` to the access
-  token. The customer agent is an app client of that pool; its gateway
-  accepts only that pool's tokens, and Cedar requires both the customer
-  agent's `client_id` and a `customer_id` claim.
+  The employee signs in to the agent, which obtains an on-behalf-of token
+  for the employee gateway's app ID URI. Entra v2 tokens name the calling
+  app in `azp`, so Cedar matches `azp` against the registry. The Entra
+  token must carry the employee's groups (or the interceptor reads them
+  from the registry's group export), because the context token's `groups`
+  claim decides their Lake Formation access. The synthetic employees are
+  the existing personas.
+- **Platforms** are app clients of the tenant's platform Cognito user pool
+  (machine clients, client credentials with `private_key_jwt`). A pre token
+  generation trigger adds `platform_id`; the owner comes from the
+  registry, never from the platform. Platform data carries an LF-tag
+  `platform` set by the tenant deployer from the data contracts. The
+  synthetic platform is `c360-crm`, a CRM application.
+- **Context-token issuers.** One issuer and one KMS signing key per class
+  and tenant, each registered as an IAM OIDC identity provider. The
+  issuer's discovery document and JWKS are published at a public HTTPS
+  location (an S3 bucket behind CloudFront), because STS fetches them.
 
 ## 7. Mapping to AWS Services
 
@@ -290,17 +385,26 @@ Existing roles take on the agent duties:
   `BreakGlass`, and Object Lock in governance mode so it can still be removed
   by hand.
 - **Amazon Bedrock AgentCore (later phase):** one Gateway per agent class
-  per tenant, with a `CUSTOM_JWT` authorizer (Entra ID for tenant and
-  sovereign agents, the tenant's Cognito user pool for customer agents), a
-  policy engine holding the Cedar policies compiled by
-  `authorization-aidlc-tools`, and one REQUEST and one RESPONSE interceptor.
-  Runtimes run with roles that have no data rights. The sovereign class is
-  deployed in the sovereign AWS Region. See section 6a.
+  per tenant, with a `CUSTOM_JWT` authorizer (the tenant's customer Cognito
+  user pool for customer agents, Entra ID for employee agents, the tenant's
+  platform Cognito user pool for platform agents), a policy engine holding
+  the Cedar policies compiled by `authorization-aidlc-tools`, and a REQUEST
+  interceptor that exchanges the user's token for a context token. Runtimes
+  and applications run with roles that have no data rights. Components
+  serving a sovereign region are deployed in its AWS Region. See section 6a.
+- **STS, IAM OIDC providers and KMS (later phase):** one context-token
+  issuer per class and tenant, registered as an IAM OIDC identity provider
+  and signing with a KMS asymmetric key; `AssumeRoleWithWebIdentity` sets
+  source identity, session tags and the trusted identity propagation
+  identity; Lake Formation grants to `group:` and `workload:` principals and
+  attribute row filters for agent access.
 - **Alerts:** EventBridge rules on IAM and Identity Center changes, Lake
   Formation `PutDataLakeSettings` and `GrantPermissions`, CloudTrail
   `StopLogging`, any BreakGlass sign-in, and (later phase) any change to an
-  AgentCore gateway, target, interceptor or policy engine made by anyone
-  but a tenant deployer.
+  AgentCore gateway, target, interceptor, policy engine, IAM OIDC provider
+  or context-token key made by anyone but a tenant deployer, any `kms:Sign`
+  with a context-token key by anyone but its interceptor, and any agent
+  data session without a source identity.
 
 ## 8. Risk Register (Single-Account and Single-Maintainer Compensations)
 
@@ -312,9 +416,12 @@ Existing roles take on the agent duties:
 | R-4 | The workstation administrator used for the first bootstrap and its removal is unrestricted | Used only for those two steps; every use visible in CloudTrail |
 | R-5 | Ephemeral environment cannot show controls operating over time | The repository models the controls and generates evidence on each apply; no Type II claim |
 | R-6 | Identity objects are created outside the repository and can drift from the manifest | Bootstrap fails on a missing permission set role; the access-review export compares Identity Center with the manifest |
-| R-7 | A prompt injection makes an agent request data outside its scope | The model never holds credentials; Cedar limits tools per agent; the interceptor sets scope from the token; Lake Formation grants and `LeadingKeys` enforce it; the RESPONSE interceptor checks results again |
+| R-7 | A prompt injection makes an agent request data or actions outside its human's scope | The model never holds credentials; Cedar limits tools per agent; the human's scope is signed into the context token from the validated token, not from tool input; Lake Formation and IAM enforce it against the human's identity; the agent cannot exceed what its human may do |
 | R-8 | Tool results leak into traces or logs that operators can read | Payload logging off or redacted (SOD-18); operator role has no access to trace payloads |
-| R-9 | The one account is in us-east-1 and the bootstrap trail, Identity Center and Entra ID are global or US-based, so sovereignty is only partial | The sovereign class keeps data, inference, tools and application logs in the sovereign AWS Region; management-event metadata and identity remain outside it, and this is stated, not hidden (open questions Q-1 to Q-3) |
+| R-9 | The one account is in us-east-1 and the bootstrap trail, Identity Center and Entra ID are global or US-based, so sovereignty is only partial | Components serving a sovereign region keep data, inference, tools and application logs in its AWS Region; management-event metadata and identity remain outside it, and this is stated, not hidden (open questions Q-1 to Q-3) |
+| R-10 | A platform's own end user cannot be verified, so a platform action cannot be traced past the platform | The platform's accountable owner is the responsible human of record; the asserted `PlatformUser` is logged for joining with the platform's logs; the owner reviews the platform's activity report; an inactive owner suspends the platform |
+| R-11 | A stolen or misused context-token signing key could mint any human's identity | One KMS asymmetric key per class and tenant; only that interceptor's role may sign; five-minute tokens with a single audience; alert on any other `kms:Sign`; data-role trust is limited to one class's issuer and audience |
+| R-12 | An employee agent outlives the employee's entitlement | Each request carries the employee's current groups from a fresh Entra token; removal from a group or from Entra ends the agent's access at the next token; group access reviews cover agent use |
 
 ## 9. Evidence Generated as Code (CC6.2, CC6.3)
 
@@ -330,10 +437,16 @@ Existing roles take on the agent duties:
 - Export of Redshift role grants (`SVV_ROLE_GRANTS`, `SVV_USER_GRANTS`).
 - Unified Studio project memberships and subscription approvals.
 - (Later phase) Export of AgentCore gateways, authorizer settings, policy
-  engines and their Cedar policies, compared with each tenant's agent
-  registry; results of `authorization-aidlc-tools` agent-gateway tests,
-  including a customer agent failing to read another customer's record and
-  a tenant agent failing to read a sovereign region's rows.
+  engines and their Cedar policies, IAM OIDC providers and data-access role
+  trust policies, compared with each tenant's agent registry; results of
+  `authorization-aidlc-tools` agent-gateway tests, including a customer
+  agent failing to read another customer's record, an employee agent
+  failing to read what its employee cannot, a platform agent failing to
+  read another platform's data, and a request without a human failing
+  everywhere.
+- (Later phase) A traceability sample: for randomly chosen CloudTrail data
+  events from agent sessions, the chain from the event's source identity
+  and request id back to the gateway record, the agent and the human.
 - IAM Access Analyzer unused and external access findings; IAM credential
   report showing no IAM users except BreakGlass.
 - GitHub branch protection, ruleset and environment protection settings, and
@@ -347,15 +460,18 @@ Existing roles take on the agent duties:
 | `terraform-aws-lakehouse` | Tenant principals accept IAM ARNs only (handled by the permission set bridge); stewards are granted LF-tag rights by default, which SOD-5 forbids, so the module needs an option to turn them off |
 | `terraform-aws-sagemaker-unified-studio` | No viewer designation; read-only stakeholders use contributor |
 | `terraform-aws-cicdrole` | Creates one role per call; the repository calls it once per deployer role |
-| (none) | No Brockhoff Cloud module yet for AgentCore Gateway, policy engine, interceptors and agent roles; needed before the agent phase |
-| `data-product-aidlc-tools` | No DynamoDB serving output port for the `customer-self-service` data product |
-| `authorization-aidlc-tools` | Agent-gateway target must emit AgentCore Policy Cedar (`AgentCore::OAuthUser` principals, `hasTag` guards) and the reader-role session-tag trust conditions |
+| (none) | No Brockhoff Cloud module yet for AgentCore Gateway, policy engine, token-exchange interceptor, context-token issuers (KMS key, JWKS hosting, IAM OIDC provider) and agent roles; needed before the agent phase |
+| `terraform-aws-lakehouse` | Grants to enhanced trusted identity propagation principals (`group:`, `workload:`), attribute-based row filters, and a `platform` LF-tag |
+| `data-product-aidlc-tools` | Platform data contracts (origin `platform` tag, write-back tables); a DynamoDB serving output port only if the Q-6 fallback is needed |
+| `authorization-aidlc-tools` | Agent-gateway target must emit AgentCore Policy Cedar (`AgentCore::OAuthUser` principals, `hasTag` guards), data-role trust conditions, and `group:` grants mirroring each permission set's grants, with a test that they are identical |
 
 ## 11. Open Questions
 
 | ID | Question |
 |----|----------|
 | Q-1 | Which of a tenant's regions are sovereign, and which AWS Region serves each? Assumed: Customer 360 `eu`, served from eu-central-1. |
-| Q-2 | The platform is one account in us-east-1 ([intent.md](../intent.md) section 10). The sovereign class needs the sovereign region's data stored in its AWS Region, not row-filtered in us-east-1. Add a sovereign regional stack, or model the sovereign class without true residency? |
-| Q-3 | Is an EU geographic cross-Region inference profile acceptable for sovereign agents, or only single-Region model IDs (which limits model choice)? |
-| Q-4 | Does the customer agent need write actions (consent changes, subject requests)? This catalog assumes read-only. |
+| Q-2 | The platform is one account in us-east-1 ([intent.md](../intent.md) section 10). Serving a sovereign region needs its data stored in its AWS Region, not row-filtered in us-east-1. Add a sovereign regional stack, or model sovereignty without true residency? |
+| Q-3 | Is an EU geographic cross-Region inference profile acceptable for agents serving a sovereign region, or only single-Region model IDs (which limits model choice)? |
+| Q-4 | Do write tools need an explicit human confirmation step (MCP elicitation), recorded with the action, or is the registration's read/write split enough? Assumed: confirmation for deletes and exports. |
+| Q-5 | Which software platforms integrate with Customer 360, and is "the platform's data" defined by origin (lineage) as assumed here, or by a contract that can include derived data? |
+| Q-6 | Verify in a spike: enhanced trusted identity propagation with `AssumeRoleWithWebIdentity` from a custom issuer, attribute-based row filters on `customer_id`, `workload:` grants, and Athena honouring them outside Unified Studio. If any fails: the DynamoDB serving-table fallback for customers and per-group mirror roles for employees. |

@@ -144,12 +144,25 @@ For regional analysts, add `"aws:ResourceTag/Region":
 ## 5. Agent Sessions (Later Phase)
 
 AI agents do not sign in through Identity Center, so none of the setup above
-applies to them. Their session tags (`Tenant`, `Region`, `AgentClass`,
-`AgentId` and, for customer agents, `CustomerId`) are set by the AgentCore
-Gateway REQUEST interceptor when it assumes a reader role, from the claims
-of the token the gateway has already validated. The reader roles' trust
-policies require those tags. See [docs/roles.md](../docs/roles.md)
-section 6a.
+applies to them. An agent always acts for one human, and the human's
+attributes reach AWS through a signed **context token** that the AgentCore
+Gateway interceptor mints from the validated user token. The application
+behind the gateway passes it to `sts:AssumeRoleWithWebIdentity`, and STS
+sets:
+
+- **session tags** `Tenant`, `Region`, `AgentClass`, `AgentId` and, by
+  class, `CustomerId` or `PlatformId`, from the token's
+  `https://aws.amazon.com/tags` claim;
+- **source identity**, the responsible human (`cust.<id>` or `emp.<oid>`),
+  from the `https://aws.amazon.com/source_identity` claim; it persists
+  across role chaining and is in every CloudTrail event;
+- the **trusted identity propagation** identity, so Lake Formation
+  authorizes the human.
+
+For employee agents the `Tenant` and `Region` values are the employee's own
+Entra attributes, the same as in their Identity Center sessions. The
+data-access roles' trust policies require these tags and a source identity.
+See [docs/roles.md](../docs/roles.md) section 6a.
 
 ## 6. Caveats
 
