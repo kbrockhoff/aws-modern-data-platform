@@ -64,7 +64,7 @@ deployed grants.
 | SOD-1 | No human persona can assume a deployer role. Deployer roles trust only GitHub OIDC for a protected environment. |
 | SOD-2 | The author of a change cannot be its only approver without a recorded compensating control (risk R-1). |
 | SOD-3 | Roles that administer access (SecurityAdmin, deployers, Lake Formation admins) are never granted data reads. Deployers are Lake Formation admins, so an IAM deny on `lakeformation:GetDataAccess`, Athena query actions and S3 Tables data reads enforces this even if they grant themselves a permission. |
-| SOD-4 | Readers are never writers or stewards of the same tenant. |
+| SOD-4 | Readers are never writers or stewards of the same tenant's prod data. The one exception is the tenant data engineer, who reads and writes the tenant's dev namespaces (`env = dev`), which hold synthetic data only. The CI policy check treats `env = dev` resources as outside this rule and fails any dev grant that reaches prod. |
 | SOD-5 | No human role can set or change LF-tags. Only tenant deployers apply tags, from specs. |
 | SOD-6 | Only LogAdmin and BreakGlass can change the trail, the log bucket or its policy. Everyone else is explicitly denied. |
 | SOD-7 | Auditor is read-only everywhere and holds no data reads. PlatformOps reads platform telemetry and holds no data reads; it cannot change the trail, the log bucket or infrastructure. |
@@ -248,7 +248,8 @@ human ─▶ agent runtime ──MCP + user token──▶ AgentCore Gateway (on
    The application cannot invent or change any of these: they are signed
    by the interceptor. It can only relay them.
 5. **Data.** Lake Formation evaluates grants to the human: `group:` grants
-   for employees, attribute-based row filters for customers and `workload:`
+   for employees (membership resolved from the Identity Center identity
+   store, below), attribute-based row filters for customers and `workload:`
    grants for platforms (6a.4). The data-access roles hold **no Lake
    Formation grants** of their own, because Lake Formation adds a carrier
    role's grants to every user of that role.
@@ -281,7 +282,7 @@ vend or DynamoDB write and reach the human and the agent that caused it
 | `act.sub` (the agent, RFC 8693) | agent app client id | agent app registration (`azp`) | platform app client id |
 | `https://aws.amazon.com/source_identity` | `cust.<customer_id>` | `emp.<oid>` | `emp.<owner oid>` |
 | `https://aws.amazon.com/tags` | `Tenant`, `Region`, `AgentClass=customer`, `AgentId`, `CustomerId` | `Tenant`, `Region`, `AgentClass=employee`, `AgentId` | `Tenant`, `Region`, `AgentClass=platform`, `AgentId`, `PlatformId` |
-| Identity for Lake Formation | user, with attribute `customer_id` | user, with `groups` (the employee's `mdp-` groups) | workload `platform:<id>` |
+| Identity for Lake Formation | user, with attribute `customer_id` | Identity Center user (token subject = the user's Identity Center `Username`); groups resolved from the Identity Center identity store | workload `platform:<id>` |
 | `platform_user` | — | — | the platform's asserted end user, if sent (recorded only) |
 | `aud`, `exp`, `jti` | target app, 5 minutes, request id | same | same |
 
@@ -361,11 +362,14 @@ Existing roles take on the agent duties:
   declared in [identity/prerequisites.yaml](../identity/prerequisites.yaml).
   The employee signs in to the agent, which obtains an on-behalf-of token
   for the employee gateway's app ID URI. Entra v2 tokens name the calling
-  app in `azp`, so Cedar matches `azp` against the registry. The Entra
-  token must carry the employee's groups (or the interceptor reads them
-  from the registry's group export), because the context token's `groups`
-  claim decides their Lake Formation access. The synthetic employees are
-  the existing personas.
+  app in `azp`, so Cedar matches `azp` against the registry. Lake Formation
+  does **not** read group membership from the context token. The employee
+  issuer's IAM OIDC provider is associated with the organization's IAM
+  Identity Center instance (group-based access for trusted identity
+  propagation), and the context token's trusted identity propagation
+  subject is the employee's Identity Center `Username` (their Entra UPN, as
+  synced by SCIM). Identity Center then resolves the employee's current
+  groups. The synthetic employees are the existing personas.
 - **Platforms** are app clients of the tenant's platform Cognito user pool
   (machine clients, client credentials authenticated with a client secret
   by `client_secret_basic`, the method Cognito supports). The secret is
@@ -404,7 +408,7 @@ user ──sign-in──▶ consumer system (own role, no data rights)
                        token-exchange service ─▶ context token (aud = system)
                     2. AssumeRoleWithWebIdentity(context token)
                        ─▶ data session: source identity = user,
-                          TIP identity with groups and attributes
+                          TIP identity; groups from Identity Center
                     3. query Athena / Redshift / Lake Formation
                        ─▶ each tenant's grants to the user's groups apply
 ```
@@ -414,19 +418,25 @@ user ──sign-in──▶ consumer system (own role, no data rights)
    token-exchange service. The service checks that the system is
    registered and then issues a five-minute **context token** for that
    system's audience. The token carries:
-   - `sub`, the user;
+   - the trusted identity propagation subject, the user's Identity Center
+     `Username` (for employees, their Entra UPN as synced by SCIM);
    - `act.sub`, the system;
-   - `groups`, all the user's `mdp-` groups across tenants;
-   - attributes from the IdP, such as region or purpose;
+   - single-valued attributes for attribute-based filters, such as
+     `customer_id`;
    - source identity and a `jti`.
 
    The token is signed with the platform's consumer key. The system cannot
-   add groups or attributes.
+   change the subject or attributes. The token carries **no group list**:
+   the consumer issuer's IAM OIDC provider is associated with the
+   organization's IAM Identity Center instance, and Identity Center
+   resolves the user's current groups from its identity store (group-based
+   access for trusted identity propagation). A subject that matches no
+   Identity Center user gets no group grants.
 2. **Data session.** The system calls `AssumeRoleWithWebIdentity` on its
    own data-access role, `consumer-data-<system>`, with the `jti` as the
    session name. STS sets the source identity (the user, persisting across
-   role chaining) and the enhanced trusted identity propagation identity,
-   with the groups and attributes.
+   role chaining) and the enhanced trusted identity propagation identity.
+   Identity Center supplies the user's groups.
 3. **Authorization per tenant.** Lake Formation evaluates grants to the
    **user**, not the role:
    - `group:` grants that each tenant owner makes in their tenant policy,
@@ -441,6 +451,14 @@ user ──sign-in──▶ consumer system (own role, no data rights)
 
 ### 6b.2 What the System Must Do
 
+- **Never serve results after the user's access may have changed.** Lake
+  Formation checks each new query, not a cache hit or a stored result. The
+  system delivers a cached or stored result only within the lifetime of
+  the context token it was produced under (five minutes); after that it
+  runs the query again in a new data session, so a revoked grant takes
+  effect. Stored result objects expire by an S3 lifecycle rule after one
+  day, and the system deletes a user's results when it receives a
+  deprovisioning event from Identity Center.
 - **Never serve one user's results to another.** Lake Formation filters at
   query time, but a system that caches results or writes them to a shared
   location could leak rows across users and tenants. Query results go to a
@@ -467,6 +485,12 @@ user ──sign-in──▶ consumer system (own role, no data rights)
   attributes in their own tenant policy, so a system's reach into a tenant
   is exactly the union of what that tenant has granted to the system's
   users.
+- **If group resolution fails** in the Q-6 spike: the token-exchange
+  service resolves the user's `mdp-` groups from the Identity Center
+  identity store and the system assumes one carrier role per entitlement
+  group (`consumer-data-<system>-<group>`), each holding only that group's
+  Lake Formation grants. A user in two tenants' groups then runs one
+  session per group, and the system combines the results itself.
 - **Agents** (section 6a) are consumer systems too. An employee agent can
   use the platform issuer instead of a per-tenant one when it serves
   several tenants.
@@ -551,7 +575,7 @@ user ──sign-in──▶ consumer system (own role, no data rights)
 | R-9 | The one account is in us-east-1 and the bootstrap trail, Identity Center and Entra ID are global or US-based, so sovereignty is only partial | Components serving a sovereign region keep data, inference, tools and application logs in its AWS Region; management-event metadata and identity remain outside it, and this is stated, not hidden (open questions Q-1 to Q-3) |
 | R-10 | A platform's own end user cannot be verified, so a platform action cannot be traced past the platform | The platform's accountable owner is the responsible human of record; the asserted `PlatformUser` is logged for joining with the platform's logs; the owner reviews the platform's activity report; an inactive owner suspends the platform |
 | R-11 | A stolen or misused context-token signing key could mint any human's identity | One KMS asymmetric key per class and tenant; only that interceptor's role may sign; five-minute tokens with a single audience; alert on any other `kms:Sign`; data-role trust is limited to one class's issuer and its registered application audiences |
-| R-12 | An employee agent outlives the employee's entitlement | Each request carries the employee's current groups from a fresh Entra token; removal from a group or from Entra ends the agent's access at the next token; group access reviews cover agent use |
+| R-12 | An employee agent outlives the employee's entitlement | Each request needs a fresh Entra token, and Lake Formation resolves the employee's groups from the Identity Center identity store on each credential vend; removal from a group or from Entra reaches Identity Center at the next SCIM sync and ends the agent's access; group access reviews cover agent use |
 | R-13 | One operator signs in as every synthetic persona, including conflicting ones such as steward and PII analyst | The personas demonstrate each role boundary and produce per-persona evidence; no claim is made that separate people hold conflicting roles. A real deployment staffs them with different people |
 | R-14 | A consumer system caches or stores query results and serves them to a user who is not entitled to them, across users or tenants | Results go to per-user locations; caches are keyed by user; the system's role has no data rights of its own, so every query is authorized for the user; registration review checks result handling; Lake Formation and CloudTrail record the user on each credential vend |
 
@@ -608,4 +632,4 @@ user ──sign-in──▶ consumer system (own role, no data rights)
 | Q-3 | Is an EU geographic cross-Region inference profile acceptable for agents serving a sovereign region, or only single-Region model IDs (which limits model choice)? |
 | Q-4 | Do write tools need an explicit human confirmation step (MCP elicitation), recorded with the action, or is the registration's read/write split enough? Assumed: confirmation for deletes and exports. |
 | Q-5 | Which software platforms integrate with Customer 360, and is "the platform's data" defined by origin (lineage) as assumed here, or by a contract that can include derived data? |
-| Q-6 | Verify in a spike: enhanced trusted identity propagation with `AssumeRoleWithWebIdentity` from a custom issuer, attribute-based row filters on `customer_id`, `workload:` grants, and Athena honouring them outside Unified Studio. If any fails: the DynamoDB serving-table fallback for customers and per-group mirror roles for employees. |
+| Q-6 | Verify in a spike: enhanced trusted identity propagation with `AssumeRoleWithWebIdentity` from a custom issuer; group resolution through the issuer's association with the organization Identity Center instance, with the token subject mapped to the Identity Center `Username`, and `group:` grants applied from it; attribute-based row filters on `customer_id`; `workload:` grants; and Athena honouring them outside Unified Studio. If group resolution fails: per-group carrier roles for consumer systems and employee agents (section 6b). If attribute filters fail: the DynamoDB serving-table fallback for customers. |

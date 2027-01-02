@@ -43,15 +43,24 @@ tenants, so they are not used for tenant scoping at all:
 Lake Formation does not govern stored query results, so personas with
 different row and column rights must never share a workgroup or a results
 location. Each tenant permission set that queries data (`analyst-<region>`,
-`pii-analyst`, `privacy-ops`) gets its own Athena workgroup, named
-`<tenant>-<persona>-<region>` (for example `c360-analyst-us`,
-`c360-pii-analyst-all`). Each workgroup:
+`pii-analyst`, `privacy-ops`, and `data-engineer` for dev testing) gets its
+own Athena workgroup, named `<tenant>-<persona>-<region>` (for example
+`c360-analyst-us`, `c360-pii-analyst-all`, `c360-data-engineer-dev`). Each
+workgroup:
 
 - is tagged `Tenant`, `Persona` and `Region`;
 - has its own results prefix,
   `s3://<results-bucket>/<tenant>/<persona>/<region>/`;
 - has `EnforceWorkGroupConfiguration = true`, so a query cannot choose
   another results location.
+
+The data engineer's workgroup, `<tenant>-data-engineer-dev`, is tagged
+`Region = dev`. It is where the tenant dev team runs dbt against the dev
+namespaces, under its own `<tenant>-data-engineer` session (dbt with the
+Athena adapter, from a workstation or the Unified Studio project). Its Lake
+Formation grants cover only `env = dev` resources plus prod metadata
+reads, so a dev query cannot read prod data. The `dbt-<tenant>` CodeBuild
+role is not used for dev testing.
 
 ### 2.2 Policy template
 
@@ -102,10 +111,16 @@ Rendered once per permission set, replacing `{tenant}`, `{persona}` and
       "Action": "athena:*",
       "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
       "Condition": {
-        "StringNotEquals": {
-          "aws:ResourceTag/Persona": "{persona}",
-          "aws:ResourceTag/Region": "{region}"
-        }
+        "StringNotEquals": { "aws:ResourceTag/Persona": "{persona}" }
+      }
+    },
+    {
+      "Sid": "DenyOtherRegionWorkgroups",
+      "Effect": "Deny",
+      "Action": "athena:*",
+      "Resource": "arn:aws:athena:us-east-1:*:workgroup/*",
+      "Condition": {
+        "StringNotEquals": { "aws:ResourceTag/Region": "{region}" }
       }
     }
   ]
@@ -114,7 +129,10 @@ Rendered once per permission set, replacing `{tenant}`, `{persona}` and
 
 - **`UseOwnPersonaWorkgroup` and `ReadOwnResultsPrefix`** allow only the
   permission set's own workgroup and results prefix.
-- **The denies** block every other tenant's and persona's workgroup, even
+- **The denies** are one statement per tag, because IAM combines the keys
+  in one condition operator with AND: a single statement on `Persona` and
+  `Region` would deny only workgroups where both differ. Together they
+  block every other tenant's, persona's and region's workgroup, even
   if another policy in the same permission set, such as a broad managed
   policy, would allow it. They are scoped to workgroup ARNs, which always
   carry the tags, so untaggable actions are not blocked.
@@ -173,9 +191,15 @@ destroyed with the tenant stack.
    `c360-analyst-us` succeeds and its results are readable. Without this,
    a general access failure would look like isolation.
 2. As `c360.analyst.us`, a query in `zz-isolation-test` (another tenant)
-   and in `c360-pii-analyst-all` (another persona) is denied, and reading
-   the `c360/pii-analyst/all/` results prefix is denied.
-3. The access-review export (docs/roles.md section 9) lists each person's
+   is denied, and reading the `c360/pii-analyst/all/` results prefix is
+   denied.
+3. **Region only differs:** as `c360.analyst.us`, a query in
+   `c360-analyst-eu` (same persona) is denied.
+4. **Persona only differs:** as `c360.pii.analyst`, a query in
+   `c360-privacy-ops-all` (same region, `all`) is denied.
+5. As `c360.engineer`, a query in `c360-data-engineer-dev` can read the
+   `c360_dev` namespaces and cannot read any prod table.
+6. The access-review export (docs/roles.md section 9) lists each person's
    permission sets and groups, so every tenant owner sees who is entitled
    to their tenant.
 

@@ -36,7 +36,7 @@ requests need that team's approval, and it answers for access to it.
 | Deployer telemetry: `platform-deployer` and `tenant-deployer-*` sessions, apply runs, `authztools` evidence | Platform dev team (`PlatformAdmin`) | Nobody: append-only, under Object Lock | Platform dev team, and whoever its policy grants |
 | Platform telemetry: metrics, logs, Athena query history, Lake Formation audit | Platform ops team (`PlatformOps`) | Nobody deletes; `PlatformOps` sets retention | `PlatformOps`, and whoever its policy grants |
 | Tenant metadata (prod): namespaces, table schemas, LF-tag values, data contracts, tenant policy | Tenant owner, per tenant | Tenant owner's team, through pull requests applied by that tenant's deployer | Tenant team; consumers see the metadata of what they may read |
-| Tenant data (prod): raw, curated, consumption | Tenant owner, per tenant | **ELT process only** (CDC delivery, dbt). The only override is the platform `BreakGlass` role, alerted and reviewed | Users granted by that tenant's policy, directly or through a consumer system |
+| Tenant data (prod): raw, curated, consumption | Tenant owner, per tenant | **ELT process only** (CDC delivery, dbt), with one scoped exception: `<tenant>-privacy-ops` may update and delete rows in the consent and subject-request tables to handle data-subject requests. The only override is the platform `BreakGlass` role, alerted and reviewed | Users granted by that tenant's policy, directly or through a consumer system |
 | Tenant dev namespaces (`<tenant>_dev`): metadata and synthetic data | Tenant dev team (`<tenant>-data-engineer`) | Tenant dev team, **in dev namespaces only** | Tenant dev team |
 
 **Consumers** read only. What they see is decided by the **user**, with
@@ -69,8 +69,9 @@ system's users, so no single approval can open another tenant's data.
    - every tenant policy stays inside the platform envelope (it cannot
      create LF-tag keys or touch another tenant's resources);
    - no dev policy grants anything in prod;
-   - only the ELT principals can create, update or delete prod data (the
-     platform `BreakGlass` role is outside tenant policies);
+   - only the ELT principals can create, update or delete prod data,
+     except privacy operations on the consent and subject-request tables
+     (the platform `BreakGlass` role is outside tenant policies);
    - no tenant policy grants anything to another tenant's groups or roles;
    - no tenant policy grants anything to a consumer system's role.
 3. **Approve.** The owning team approves. Each tenant owner approves the
@@ -107,14 +108,38 @@ permit (
   resource in Tenant::"a"
 ) when { resource.env == "prod" && resource.kind == "data" };
 
-// The dev team works in dev only.
+// Privacy operations: the one scoped exception to ELT-only writes.
+permit (
+  principal in Role::"a-privacy-ops",
+  action in [Action::"read", Action::"update", Action::"delete"],
+  resource in Tenant::"a"
+) when {
+  resource.env == "prod" && resource.kind == "data" &&
+  (resource.table == "consent" || resource.table == "subject_request")
+};
+
+// The dev team: data and metadata operations in dev, never governance.
 permit (
   principal in Role::"a-dev",
-  action,
+  action in [Action::"create", Action::"read", Action::"update", Action::"delete"],
   resource in Tenant::"a"
 ) when { resource.env == "dev" };
-forbid (principal in Role::"a-dev", action, resource in Tenant::"a")
-  when { resource.env == "prod" };
+// In prod it may read metadata only.
+permit (
+  principal in Role::"a-dev",
+  action == Action::"read",
+  resource in Tenant::"a"
+) when { resource.env == "prod" && resource.kind == "metadata" };
+forbid (
+  principal in Role::"a-dev",
+  action in [Action::"create", Action::"update", Action::"delete"],
+  resource in Tenant::"a"
+) when { resource.env == "prod" };
+forbid (
+  principal in Role::"a-dev",
+  action in [Action::"grant", Action::"set_lf_tag"],
+  resource in Tenant::"a"
+);
 
 // Users in the a-reporting group read part of A, through any registered
 // consumer system. Tenant B's policy grants its own groups, such as

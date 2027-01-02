@@ -145,8 +145,12 @@ author can afford to run often.
   `catalog_access = "lake_formation"` the module grants the Firehose role
   `ALL` on the table, so it runs under the platform deployer (a Lake
   Formation admin). `remove_tables_on_destroy = true`, so destroy leaves no
-  raw table behind. **Destroy order:** the tenant stacks go first and delete
-  only their own namespaces, which never hold the CDC table. The platform
+  raw table behind. **Destroy order:** the destroy workflow first disables
+  each tenant's dbt schedule, waits for any running dbt build to finish,
+  and, under the tenant deployer, drops every table in the tenant's own
+  namespaces, including `<tenant>_dev`, because dbt and the dev team create those tables outside
+  Terraform and S3 Tables deletes only empty namespaces. The tenant stacks
+  then delete their now-empty namespaces, which never hold the CDC table. The platform
   stack then destroys pgaurora, which removes `cdc_raw_dms`, and only then
   the `<tenant>_cdc` namespace, which depends on it.
 - **Lakehouse:** `terraform-aws-lakehouse`: S3 Tables (Iceberg), Lake
@@ -155,13 +159,17 @@ author can afford to run often.
   `c360-pii-analyst-all`), because Lake Formation does not govern stored
   query results ([identity/session-tags.md](identity/session-tags.md)).
 - **Transformations:** dbt on Athena for raw → curated → consumption. dbt
-  builds lakehouse tables only, never Redshift models. Apply runs a full
-  build once, then the tenant stack creates an **EventBridge Scheduler**
-  schedule (every 5 minutes while the environment is up) that runs an
-  incremental dbt build in a CodeBuild project under the `dbt-<tenant>`
-  role, so CDC changes reach the consumption zone within minutes (success
-  criterion 2). It is an in-account schedule, not a GitHub workflow, and
-  destroy removes it with the tenant stack.
+  builds lakehouse tables only, never Redshift models. The tenant stack
+  creates an **EventBridge Scheduler** schedule (every 5 minutes while the
+  environment is up) in the `DISABLED` state, controlled by the variable
+  `dbt_schedule_enabled` (default `false`). It runs an incremental dbt
+  build in a CodeBuild project under the `dbt-<tenant>` role, so CDC
+  changes reach the consumption zone within minutes (success criterion 2).
+  Apply deploys the tenant stack, runs the full dbt build once, and only
+  after it succeeds applies the tenant stack again with
+  `dbt_schedule_enabled = true`. It is an in-account schedule, not a
+  GitHub workflow, and destroy disables it first and removes it with the
+  tenant stack.
 - **Warehouse:** `terraform-aws-redshift`, Redshift Serverless at minimum base
   capacity with RPU usage limits, always deployed. Redshift stores no
   tables of its own: it only reads the consumption zone through the
@@ -241,8 +249,8 @@ schedule or a push.
 |----------|--------------|-----------------------------|
 | **ci** | On each pull request, with no AWS credentials: validates foundation policies, builds derived policies from them, and runs `authztools` lint, verify, translate, soundness check and access diff, plus `dpspec` lint and test. Posts the access diff to the pull request; a failure blocks the merge. See [docs/bpmn](docs/bpmn/README.md) | Creates nothing in AWS |
 | **bootstrap** | Provisions the IAM roles and any other resources the other two workflows need, limited to resources with no ongoing cost (or negligible cost, such as an almost empty state bucket) | Long-lived: kept between sessions, not touched by destroy |
-| **apply** | Deploys the platform stack, then each tenant stack, then loads synthetic data and runs dbt. Policies are regenerated from `main` by the pinned `authztools`: foundation policies are deployed to their sources first, then derived policies to the higher layers, each followed by a drift check and an `authztools` evidence bundle | Ephemeral: only while a session needs it |
-| **destroy** | Destroys every tenant stack, then the platform stack, then checks that no billable resources remain | Leaves only bootstrap resources |
+| **apply** | Deploys the platform stack, then each tenant stack (dbt schedule disabled), then loads synthetic data, runs the full dbt build, and enables each tenant's dbt schedule. Policies are regenerated from `main` by the pinned `authztools`: foundation policies are deployed to their sources first, then derived policies to the higher layers, each followed by a drift check and an `authztools` evidence bundle | Ephemeral: only while a session needs it |
+| **destroy** | Disables each dbt schedule, waits for running builds and drops the tables created outside Terraform in each tenant's namespaces, then destroys every tenant stack, then the platform stack, then checks that no billable resources remain | Leaves only bootstrap resources |
 
 Candidate bootstrap resources:
 

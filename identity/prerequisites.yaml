@@ -60,7 +60,7 @@ permission_sets:
     summary: Unified Studio sign-in; Lake Formation metadata reads for own tenant; no LF-tag rights.
     session_duration: PT4H
   - name: "mdp-{tenant}-data-engineer"
-    summary: Tenant dev team. Unified Studio sign-in; Lake Formation metadata reads for own tenant in prod; create, read, update and delete on metadata and synthetic data in the tenant's dev namespaces (<tenant>_dev, env = dev) only.
+    summary: Tenant dev team. Unified Studio sign-in; Lake Formation metadata reads for own tenant in prod; create, read, update and delete on metadata and synthetic data in the tenant's dev namespaces (<tenant>_dev, env = dev) only; queries in its own Athena workgroup <tenant>-data-engineer-dev.
     session_duration: PT8H
   - name: "mdp-{tenant}-analyst-{region}"   # one per region in the tenant's regions list
     summary: Unified Studio, Athena and Redshift query access; non-PII consumption data for one region via Lake Formation grants and row filter.
