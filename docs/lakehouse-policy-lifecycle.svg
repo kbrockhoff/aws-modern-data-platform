@@ -1,0 +1,315 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<defs>
+<marker id="arr-pdev" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+<marker id="arr-pops" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker>
+<marker id="arr-town" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d28d9"/></marker>
+<marker id="arr-tdev" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+<marker id="arr-elt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+<marker id="arr-cons" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+<marker id="arr-bg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker>
+<marker id="arr-neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+</defs>
+<rect width="1600" height="1180" fill="#ffffff"/>
+<text x="30" y="42" font-size="24" font-weight="bold" fill="#0f172a" text-anchor="start">Lakehouse policy development lifecycle: platform and two tenants</text>
+<text x="30" y="66" font-size="13" font-weight="normal" fill="#334155" text-anchor="start">Every access rule is Cedar in Git, verified by authztools in ci, approved by the team that owns the resource, deployed by apply, then checked for drift and recorded as evidence.</text>
+<text x="1090" y="30" font-size="12" font-weight="bold" fill="#334155" text-anchor="start">Owners</text>
+<rect x="1090" y="38" width="137" height="22" rx="11" fill="#1d4ed8"/>
+<text x="1158.5" y="53" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Platform dev team</text>
+<rect x="1233" y="38" width="137" height="22" rx="11" fill="#0f766e"/>
+<text x="1301.5" y="53" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Platform ops team</text>
+<rect x="1376" y="38" width="102" height="22" rx="11" fill="#6d28d9"/>
+<text x="1427.0" y="53" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant owner</text>
+<rect x="1090" y="64" width="123" height="22" rx="11" fill="#c2410c"/>
+<text x="1151.5" y="79" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant dev team</text>
+<rect x="1219" y="64" width="95" height="22" rx="11" fill="#15803d"/>
+<text x="1266.5" y="79" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">ELT process</text>
+<rect x="1320" y="64" width="81" height="22" rx="11" fill="#334155"/>
+<text x="1360.5" y="79" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Consumers</text>
+<path d="M1420,75 L1470,75" fill="none" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arr-bg)"/>
+<text x="1478" y="80" font-size="12" font-weight="bold" fill="#b91c1c" text-anchor="start">BreakGlass</text>
+<polygon points="30,100 264,100 282,155 264,210 30,210" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="44" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">1  Author</text>
+<text x="44" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="44" dy="0">The owning team edits Cedar</tspan>
+<tspan x="44" dy="16">in a branch: platform, telemetry,</tspan>
+<tspan x="44" dy="16">tenant or dev policy</tspan>
+</text>
+<polygon points="286,100 520,100 538,155 520,210 286,210 304,155" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="316" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">2  Validate (ci)</text>
+<text x="316" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="316" dy="0">authztools lint, verify,</tspan>
+<tspan x="316" dy="16">translate and access diff</tspan>
+<tspan x="316" dy="16">on the pull request</tspan>
+</text>
+<polygon points="542,100 776,100 794,155 776,210 542,210 560,155" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="572" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">3  Approve</text>
+<text x="572" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="572" dy="0">The owning team approves;</tspan>
+<tspan x="572" dy="16">each tenant owner approves the</tspan>
+<tspan x="572" dy="16">user groups granted its data</tspan>
+</text>
+<polygon points="798,100 1032,100 1050,155 1032,210 798,210 816,155" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="828" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">4  Deploy (apply)</text>
+<text x="828" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="828" dy="0">platform-deployer: platform and</tspan>
+<tspan x="828" dy="16">telemetry; tenant-deployer-a/-b:</tspan>
+<tspan x="828" dy="16">only their own tenant</tspan>
+</text>
+<polygon points="1054,100 1288,100 1306,155 1288,210 1054,210 1072,155" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="1084" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">5  Verify</text>
+<text x="1084" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="1084" dy="0">Drift check against the plan;</tspan>
+<tspan x="1084" dy="16">signed authztools evidence</tspan>
+<tspan x="1084" dy="16">bundle stored (Object Lock)</tspan>
+</text>
+<polygon points="1310,100 1544,100 1562,155 1544,210 1310,210 1328,155" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="1340" y="126" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="start">6  Operate and review</text>
+<text x="1340" y="148" font-size="12" font-weight="normal" fill="#334155" text-anchor="start">
+<tspan x="1340" dy="0">Telemetry and alerts; periodic</tspan>
+<tspan x="1340" dy="16">access review by owners;</tspan>
+<tspan x="1340" dy="16">findings start the next change</tspan>
+</text>
+<path d="M1436.0,212 L1436.0,236 L130,236 L130,214" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-neutral)"/>
+<text x="800" y="232" font-size="12" font-weight="normal" fill="#475569" text-anchor="middle" font-style="italic">feedback: drift findings, access-review results and new access requests become the next pull request</text>
+<rect x="20" y="268" width="450" height="892" rx="10" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="36" y="296" font-size="16" font-weight="bold" fill="#0f172a" text-anchor="start">Policy sources in Git, by owner</text>
+<rect x="34" y="312" width="422" height="104" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="333" font-size="13" font-weight="bold" fill="#1d4ed8" text-anchor="start">policies/platform/</text>
+<rect x="319" y="319" width="109" height="22" rx="11" fill="#1d4ed8"/>
+<text x="373.5" y="334" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">PlatformAdmin</text>
+<text x="46" y="354" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Platform metadata: catalog integration, zones,</tspan>
+<tspan x="46" dy="16">table buckets, LF-tag keys, data-lake settings;</tspan>
+<tspan x="46" dy="16">the envelope every tenant policy must stay inside</tspan>
+</text>
+<text x="46" y="408" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by platform-deployer</text>
+<rect x="34" y="424" width="422" height="104" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="445" font-size="13" font-weight="bold" fill="#1d4ed8" text-anchor="start">policies/telemetry/deployer.cedar</text>
+<rect x="319" y="431" width="109" height="22" rx="11" fill="#1d4ed8"/>
+<text x="373.5" y="446" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">PlatformAdmin</text>
+<text x="46" y="466" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Who may read platform and tenant deployer</tspan>
+<tspan x="46" dy="16">telemetry: deployer sessions, apply runs,</tspan>
+<tspan x="46" dy="16">authztools evidence</tspan>
+</text>
+<text x="46" y="520" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by platform-deployer</text>
+<rect x="34" y="536" width="422" height="104" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+<text x="46" y="557" font-size="13" font-weight="bold" fill="#0f766e" text-anchor="start">policies/telemetry/platform.cedar</text>
+<rect x="333" y="543" width="95" height="22" rx="11" fill="#0f766e"/>
+<text x="380.5" y="558" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">PlatformOps</text>
+<text x="46" y="578" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Who may read platform telemetry: metrics,</tspan>
+<tspan x="46" dy="16">logs, query history, Lake Formation audit</tspan>
+</text>
+<text x="46" y="632" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by platform-deployer</text>
+<rect x="34" y="648" width="422" height="104" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="46" y="669" font-size="13" font-weight="bold" fill="#6d28d9" text-anchor="start">tenants/a/policies/</text>
+<rect x="312" y="655" width="116" height="22" rx="11" fill="#6d28d9"/>
+<text x="370.0" y="670" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant A owner</text>
+<text x="46" y="690" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Tenant A prod: metadata; ELT create, update,</tspan>
+<tspan x="46" dy="16">delete; read grants to user groups</tspan>
+</text>
+<text x="46" y="744" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by tenant-deployer-a</text>
+<rect x="34" y="760" width="422" height="104" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="46" y="781" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">tenants/a/policies/dev/</text>
+<rect x="291" y="767" width="137" height="22" rx="11" fill="#c2410c"/>
+<text x="359.5" y="782" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant A dev team</text>
+<text x="46" y="802" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Tenant A dev namespaces only (a_dev):</tspan>
+<tspan x="46" dy="16">metadata and synthetic data</tspan>
+</text>
+<text x="46" y="856" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by tenant-deployer-a</text>
+<rect x="34" y="872" width="422" height="104" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="46" y="893" font-size="13" font-weight="bold" fill="#6d28d9" text-anchor="start">tenants/b/policies/</text>
+<rect x="312" y="879" width="116" height="22" rx="11" fill="#6d28d9"/>
+<text x="370.0" y="894" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant B owner</text>
+<text x="46" y="914" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Tenant B prod: metadata; ELT create, update,</tspan>
+<tspan x="46" dy="16">delete; read grants to user groups</tspan>
+</text>
+<text x="46" y="968" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by tenant-deployer-b</text>
+<rect x="34" y="984" width="422" height="104" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="46" y="1005" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">tenants/b/policies/dev/</text>
+<rect x="291" y="991" width="137" height="22" rx="11" fill="#c2410c"/>
+<text x="359.5" y="1006" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">Tenant B dev team</text>
+<text x="46" y="1026" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="46" dy="0">Tenant B dev namespaces only (b_dev):</tspan>
+<tspan x="46" dy="16">metadata and synthetic data</tspan>
+</text>
+<text x="46" y="1080" font-size="11" font-weight="normal" fill="#475569" text-anchor="start" font-style="italic">deployed by tenant-deployer-b</text>
+<text x="36" y="1104" font-size="12" font-weight="bold" fill="#334155" text-anchor="start">
+<tspan x="36" dy="0">authztools proves every tenant policy stays inside the</tspan>
+<tspan x="36" dy="16">platform envelope and no dev policy reaches prod.</tspan>
+<tspan x="36" dy="16">Tenant policies grant user groups, never a</tspan>
+<tspan x="36" dy="16">consumer system's role.</tspan>
+</text>
+<rect x="490" y="268" width="1090" height="892" rx="10" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="506" y="296" font-size="16" font-weight="bold" fill="#0f172a" text-anchor="start">Deployed lakehouse: who may do what</text>
+<rect x="504" y="312" width="1062" height="128" rx="8" fill="#f8fafc" stroke="#475569" stroke-width="1.5"/>
+<text x="516" y="334" font-size="14" font-weight="bold" fill="#0f172a" text-anchor="start">Platform layer</text>
+<rect x="516.0" y="344" width="253.5" height="88" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="526.0" y="362" font-size="13" font-weight="bold" fill="#1d4ed8" text-anchor="start">Platform metadata</text>
+<text x="526.0" y="378" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="526.0" dy="0">catalog integration, zones, table</tspan>
+<tspan x="526.0" dy="14">buckets, LF-tag keys, lake settings</tspan>
+</text>
+<text x="526.0" y="418" font-size="11" font-weight="bold" fill="#1d4ed8" text-anchor="start">PlatformAdmin: CRUD through PRs</text>
+<rect x="777.5" y="344" width="253.5" height="88" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="787.5" y="362" font-size="13" font-weight="bold" fill="#1d4ed8" text-anchor="start">Deployer telemetry</text>
+<text x="787.5" y="378" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="787.5" dy="0">platform and tenant deployer</tspan>
+<tspan x="787.5" dy="14">sessions, apply runs, evidence</tspan>
+</text>
+<text x="787.5" y="418" font-size="11" font-weight="bold" fill="#1d4ed8" text-anchor="start">PlatformAdmin: read; append-only</text>
+<rect x="1039.0" y="344" width="253.5" height="88" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+<text x="1049.0" y="362" font-size="13" font-weight="bold" fill="#0f766e" text-anchor="start">Platform telemetry</text>
+<text x="1049.0" y="378" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1049.0" dy="0">metrics, logs, Athena query history,</tspan>
+<tspan x="1049.0" dy="14">Lake Formation audit</tspan>
+</text>
+<text x="1049.0" y="418" font-size="11" font-weight="bold" fill="#0f766e" text-anchor="start">PlatformOps: read, retention settings</text>
+<rect x="1300.5" y="344" width="253.5" height="88" rx="6" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1310.5" y="362" font-size="13" font-weight="bold" fill="#b91c1c" text-anchor="start">BreakGlass (platform only)</text>
+<text x="1310.5" y="378" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1310.5" dy="0">sealed emergency access to any</tspan>
+<tspan x="1310.5" dy="14">resource; no tenant-level override</tspan>
+</text>
+<text x="1310.5" y="418" font-size="11" font-weight="bold" fill="#b91c1c" text-anchor="start">Every use: alerted and reviewed (SOD-11)</text>
+<rect x="740" y="456" width="610" height="330" rx="10" fill="#faf5ff" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="754" y="480" font-size="15" font-weight="bold" fill="#6d28d9" text-anchor="start">Tenant A (Customer 360)</text>
+<text x="1336" y="480" font-size="12" font-weight="bold" fill="#6d28d9" text-anchor="end">tenant metadata owned by Tenant A owner</text>
+<rect x="754" y="492" width="582" height="178" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="764" y="512" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">prod</text>
+<rect x="764" y="520" width="562" height="36" rx="6" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="774" y="543" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">Metadata: namespaces, table schemas, LF-tag values, data contracts, tenant policy</text>
+<rect x="764.0" y="566" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="855.0" y="588" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">raw (CDC)</text>
+<text x="855.0" y="608" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">append from CDC</text>
+<rect x="954.0" y="566" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="1045.0" y="588" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">curated</text>
+<text x="1045.0" y="608" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">cleansed, conformed</text>
+<rect x="1144.0" y="566" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="1235.0" y="588" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">consumption</text>
+<text x="1235.0" y="608" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">
+<tspan x="1235.0" dy="0">data products</tspan>
+<tspan x="1235.0" dy="14">(PII, region, consent tags)</tspan>
+</text>
+<rect x="754" y="682" width="582" height="92" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="764" y="704" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">dev namespaces (a_dev, env = dev)</text>
+<text x="764" y="724" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="764" dy="0">Synthetic data on this platform; in practice a separate deployment.</tspan>
+<tspan x="764" dy="16">The dev team may create, read, update and delete here, and nowhere in prod.</tspan>
+</text>
+<rect x="508" y="512" width="150" height="50" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="518" y="532" font-size="13" font-weight="bold" fill="#6d28d9" text-anchor="start">Tenant A owner</text>
+<text x="518" y="550" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">owns tenant metadata</text>
+<path d="M658,538 L764,538" fill="none" stroke="#6d28d9" stroke-width="2" marker-end="url(#arr-town)"/>
+<text x="711.0" y="532" font-size="12" font-weight="bold" fill="#6d28d9" text-anchor="middle">CRUD (PR)</text>
+<rect x="508" y="588" width="150" height="62" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="518" y="608" font-size="13" font-weight="bold" fill="#15803d" text-anchor="start">ELT A</text>
+<text x="518" y="626" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="518" dy="0">CDC delivery and dbt;</tspan>
+<tspan x="518" dy="14">sole writer of prod data</tspan>
+</text>
+<path d="M658,616 L764.0,616" fill="none" stroke="#15803d" stroke-width="2" marker-end="url(#arr-elt)"/>
+<text x="711.0" y="610" font-size="12" font-weight="bold" fill="#15803d" text-anchor="middle">CUD</text>
+<rect x="508" y="702" width="150" height="56" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="518" y="722" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">Tenant A dev team</text>
+<text x="518" y="740" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">dev namespaces only</text>
+<path d="M658,730 L754,730" fill="none" stroke="#c2410c" stroke-width="2" marker-end="url(#arr-tdev)"/>
+<text x="706.0" y="724" font-size="12" font-weight="bold" fill="#c2410c" text-anchor="middle">CRUD</text>
+<line x1="672" y1="694" x2="684" y2="682" stroke="#b91c1c" stroke-width="2.5"/>
+<line x1="672" y1="682" x2="684" y2="694" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="689" y="692" font-size="10" font-weight="bold" fill="#b91c1c" text-anchor="start">no prod access</text>
+<rect x="740" y="808" width="610" height="330" rx="10" fill="#faf5ff" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="754" y="832" font-size="15" font-weight="bold" fill="#6d28d9" text-anchor="start">Tenant B (second tenant)</text>
+<text x="1336" y="832" font-size="12" font-weight="bold" fill="#6d28d9" text-anchor="end">tenant metadata owned by Tenant B owner</text>
+<rect x="754" y="844" width="582" height="178" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="764" y="864" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">prod</text>
+<rect x="764" y="872" width="562" height="36" rx="6" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="774" y="895" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">Metadata: namespaces, table schemas, LF-tag values, data contracts, tenant policy</text>
+<rect x="764.0" y="918" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="855.0" y="940" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">raw (CDC)</text>
+<text x="855.0" y="960" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">append from CDC</text>
+<rect x="954.0" y="918" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="1045.0" y="940" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">curated</text>
+<text x="1045.0" y="960" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">cleansed, conformed</text>
+<rect x="1144.0" y="918" width="182.0" height="94" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="1235.0" y="940" font-size="13" font-weight="bold" fill="#15803d" text-anchor="middle">consumption</text>
+<text x="1235.0" y="960" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="middle">
+<tspan x="1235.0" dy="0">data products</tspan>
+<tspan x="1235.0" dy="14">(PII, region, consent tags)</tspan>
+</text>
+<rect x="754" y="1034" width="582" height="92" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="764" y="1056" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">dev namespaces (b_dev, env = dev)</text>
+<text x="764" y="1076" font-size="12" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="764" dy="0">Synthetic data on this platform; in practice a separate deployment.</tspan>
+<tspan x="764" dy="16">The dev team may create, read, update and delete here, and nowhere in prod.</tspan>
+</text>
+<rect x="508" y="864" width="150" height="50" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="518" y="884" font-size="13" font-weight="bold" fill="#6d28d9" text-anchor="start">Tenant B owner</text>
+<text x="518" y="902" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">owns tenant metadata</text>
+<path d="M658,890 L764,890" fill="none" stroke="#6d28d9" stroke-width="2" marker-end="url(#arr-town)"/>
+<text x="711.0" y="884" font-size="12" font-weight="bold" fill="#6d28d9" text-anchor="middle">CRUD (PR)</text>
+<rect x="508" y="940" width="150" height="62" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="518" y="960" font-size="13" font-weight="bold" fill="#15803d" text-anchor="start">ELT B</text>
+<text x="518" y="978" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="518" dy="0">CDC delivery and dbt;</tspan>
+<tspan x="518" dy="14">sole writer of prod data</tspan>
+</text>
+<path d="M658,968 L764.0,968" fill="none" stroke="#15803d" stroke-width="2" marker-end="url(#arr-elt)"/>
+<text x="711.0" y="962" font-size="12" font-weight="bold" fill="#15803d" text-anchor="middle">CUD</text>
+<rect x="508" y="1054" width="150" height="56" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="518" y="1074" font-size="13" font-weight="bold" fill="#c2410c" text-anchor="start">Tenant B dev team</text>
+<text x="518" y="1092" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">dev namespaces only</text>
+<path d="M658,1082 L754,1082" fill="none" stroke="#c2410c" stroke-width="2" marker-end="url(#arr-tdev)"/>
+<text x="706.0" y="1076" font-size="12" font-weight="bold" fill="#c2410c" text-anchor="middle">CRUD</text>
+<line x1="672" y1="1046" x2="684" y2="1034" stroke="#b91c1c" stroke-width="2.5"/>
+<line x1="672" y1="1034" x2="684" y2="1046" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="689" y="1044" font-size="10" font-weight="bold" fill="#b91c1c" text-anchor="start">no prod access</text>
+<rect x="1375" y="478" width="191" height="74" rx="8" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="1385" y="498" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">Consumer 1</text>
+<text x="1385" y="516" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1385" dy="0">reads all of Tenant A's</tspan>
+<tspan x="1385" dy="14">consumption data</tspan>
+</text>
+<path d="M1375,515.0 L1365,515.0 L1365,586 L1326.0,586" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-cons)"/>
+<rect x="1375" y="568" width="191" height="74" rx="8" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="1385" y="588" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">Consumer 2</text>
+<text x="1385" y="606" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1385" dy="0">reads Tenant A:</tspan>
+<tspan x="1385" dy="14">US rows, no PII columns</tspan>
+</text>
+<path d="M1375,605.0 L1356,605.0 L1356,626 L1326.0,626" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-cons)"/>
+<rect x="1375" y="678" width="191" height="176" rx="8" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="1385" y="698" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">Consumer system 3</text>
+<text x="1385" y="716" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1385" dy="0">own role, all tenants, no</tspan>
+<tspan x="1385" dy="14">data rights; carries the user:</tspan>
+</text>
+<rect x="1385" y="742" width="171" height="44" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="1393" y="756" font-size="11" font-weight="bold" fill="#334155" text-anchor="start">user X</text>
+<text x="1393" y="769" font-size="9.5" font-weight="normal" fill="#1e293b" text-anchor="start">groups: a-reporting, b-reporting-eu</text>
+<text x="1393" y="781" font-size="9.5" font-weight="normal" fill="#1e293b" text-anchor="start">sees all of A, B's EU rows</text>
+<rect x="1385" y="792" width="171" height="44" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="1393" y="806" font-size="11" font-weight="bold" fill="#334155" text-anchor="start">user Y</text>
+<text x="1393" y="819" font-size="9.5" font-weight="normal" fill="#1e293b" text-anchor="start">groups: a-reporting</text>
+<text x="1393" y="831" font-size="9.5" font-weight="normal" fill="#1e293b" text-anchor="start">sees A only, nothing of B</text>
+<text x="1385" y="846" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start" font-style="italic">each tenant's grants apply</text>
+<path d="M1375,838 L1347,838 L1347,654 L1326.0,654" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-cons)"/>
+<path d="M1375,848 L1338,848 L1338,942 L1326.0,942" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-cons)"/>
+<rect x="1375" y="918" width="191" height="74" rx="8" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="1385" y="938" font-size="13" font-weight="bold" fill="#334155" text-anchor="start">Consumer 4</text>
+<text x="1385" y="956" font-size="11" font-weight="normal" fill="#1e293b" text-anchor="start">
+<tspan x="1385" dy="0">reads all of Tenant B's</tspan>
+<tspan x="1385" dy="14">consumption data</tspan>
+</text>
+<path d="M1375,955.0 L1329,955.0 L1329,988 L1326.0,988" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-cons)"/>
+<text x="1375" y="1098" font-size="11" font-weight="bold" fill="#334155" text-anchor="start">
+<tspan x="1375" dy="0">Reads only. Lake Formation applies</tspan>
+<tspan x="1375" dy="14">each tenant's row and column filters</tspan>
+<tspan x="1375" dy="14">to the initiating user's groups, even</tspan>
+<tspan x="1375" dy="14">through a shared system role.</tspan>
+</text>
+</svg>
