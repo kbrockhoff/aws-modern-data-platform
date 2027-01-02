@@ -53,7 +53,7 @@ Descriptions are paraphrased; check the AICPA text before quoting.
 ## 3. Separation-of-Duties Rules
 
 These are the rules auditors test (CC5.1, CC6.3, CC8.1). Each one is checked in
-CI against this catalog and by `authorization-aidlc-tools` against the
+the ci workflow against this catalog and by `authorization-aidlc-tools` against the
 deployed grants.
 
 | ID | Rule |
@@ -426,7 +426,7 @@ Existing roles take on the agent duties:
 ## 9. Evidence Generated as Code (CC6.2, CC6.3)
 
 - This catalog in machine-readable form (`docs/roles.yaml`, later), checked
-  in CI for SOD rule violations in assignments.
+  in the ci workflow for SOD rule violations in assignments.
 - Export of Identity Center group memberships, account assignments and
   permission-set policies (read from the organization root account by the
   identity administrator), compared with
@@ -464,6 +464,7 @@ Existing roles take on the agent duties:
 | `terraform-aws-lakehouse` | Grants to enhanced trusted identity propagation principals (`group:`, `workload:`), attribute-based row filters, and a `platform` LF-tag |
 | `data-product-aidlc-tools` | Platform data contracts (origin `platform` tag, write-back tables); a DynamoDB serving output port only if the Q-6 fallback is needed |
 | `authorization-aidlc-tools` | Agent-gateway target must emit AgentCore Policy Cedar (`AgentCore::OAuthUser` principals, `hasTag` guards), data-role trust conditions, and `group:` grants mirroring each permission set's grants, with a test that they are identical |
+| `authorization-aidlc-tools` (new) | Foundation and derived policy workflows ([docs/bpmn](bpmn/README.md)) need `authztools derive` with derivation proofs, signed `authztools evidence` bundles per deployment, and an expected-access baseline with legacy entitlement comparison |
 
 ## 11. Open Questions
 

@@ -1,0 +1,466 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_foundation" targetNamespace="https://github.com/kbrockhoff/aws-modern-data-platform/bpmn" exporter="docs/bpmn/generate.py" exporterVersion="1">
+  <bpmn:collaboration id="Collaboration_foundation">
+    <bpmn:participant id="Participant_foundation" name="Workflow 1: Foundation policy for a single data source" processRef="Process_foundation" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_foundation" name="Workflow 1: Foundation policy for a single data source" isExecutable="false">
+    <bpmn:documentation>The foundation policy is the authority for one data source: which individuals, acting in which roles, may create, read, update and delete its data and its metadata, and who may perform governance actions on it. It is verified in CI before merge, then translated to the source's native controls and deployed. A legacy source that cannot enforce it keeps the policy as an expected-access baseline: its actual entitlements are compared with the baseline, and the derived policies (workflow 2) enforce it at the higher layers.</bpmn:documentation>
+    <bpmn:laneSet id="LaneSet_foundation">
+      <bpmn:lane id="Lane_author" name="Policy author (data engineer or AI agent)">
+        <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Write</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>OpenPR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>FixProof</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Revise</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Merge</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_approver" name="Approver (data owner and steward)">
+        <bpmn:flowNodeRef>Review</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Approved</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EnvApprove</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ci" name="CI workflow (pull request)">
+        <bpmn:flowNodeRef>Lint</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Verify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProofsOK</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Translate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sound</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Diff</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_apply" name="Apply workflow (tenant deployer)">
+        <bpmn:flowNodeRef>Regenerate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Enforceable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ApplyT</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Drift</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>NoDrift</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Alert</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Evidence</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_source" name="Data source (system of record)">
+        <bpmn:flowNodeRef>Legacy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Store</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_audit" name="Audit evidence store">
+        <bpmn:flowNodeRef>StoreEvidence</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start" name="Foundation access change needed">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Write" name="Edit foundation policy: individuals in roles; CRUD on data and metadata; governance">
+      <bpmn:documentation>One Cedar policy set per data source (for example tenants/&lt;name&gt;/policies/sources/&lt;source&gt;). Principal: an individual acting in a role (the User entity with the active role in context), so every decision names a person. Actions: create, read, update, delete on data (tables, columns, rows) and on metadata (schemas, tables, tags, descriptions), and governance (grant, approve access, classify, set retention, purge, read audit). Resources carry classification and regulation attributes.</bpmn:documentation>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+      <bpmn:incoming>Flow_14</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="OpenPR" name="Open pull request">
+      <bpmn:documentation>The pull request is the only way to change the foundation policy.</bpmn:documentation>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Lint" name="authztools lint cedar">
+      <bpmn:documentation>Cedar source lint: wildcards, unguarded attributes, constructs a target cannot express.</bpmn:documentation>
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Verify" name="authztools verify: foundation invariants (SymCC, cvc5)">
+      <bpmn:documentation>Proved for every individual, role, resource and attribute value, for example: no CRUD without an active role; PII read only with pii_access; no one both grants and reads (SOD-3); no human sets classification tags (SOD-5); deletes and purges only by privacy ops.</bpmn:documentation>
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProofsOK" name="All proofs hold?">
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+      <bpmn:outgoing>Flow_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="FixProof" name="Fix foundation policy from counterexample">
+      <bpmn:documentation>A failed proof comes with a confirmed, minimised counterexample (authztools explain). The merge is blocked until the pull request is fixed.</bpmn:documentation>
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Translate" name="authztools translate: native controls, or expected-access baseline if legacy">
+      <bpmn:documentation>Enforcing sources: PostgreSQL roles, GRANTs and row-level security (planned target); Lake Formation LF-tags, grants and data cells filters; lakehouse attribute mappings. Legacy sources: an expected-access baseline (who may do what) to compare with exported entitlements. The baseline format is new.</bpmn:documentation>
+      <bpmn:incoming>Flow_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Sound" name="Check soundness: target grants nothing the policy denies">
+      <bpmn:documentation>Each translation is proved (or exhaustively checked) to be a subset of its policy. Rules a target cannot express are folded to deny and listed, never widened.</bpmn:documentation>
+      <bpmn:incoming>Flow_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Diff" name="authztools diff: post access diff to the pull request">
+      <bpmn:documentation>Who gains or loses which actions on which resources, in readable form.</bpmn:documentation>
+      <bpmn:incoming>Flow_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Review" name="Review access diff; approve PR">
+      <bpmn:documentation>The data owner is accountable for the source; the steward approves access. They approve the effective access change, not only the code (CC8.1).</bpmn:documentation>
+      <bpmn:incoming>Flow_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Approved" name="Approved?">
+      <bpmn:incoming>Flow_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_13</bpmn:outgoing>
+      <bpmn:outgoing>Flow_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Revise" name="Address review comments">
+      <bpmn:incoming>Flow_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_14</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Merge" name="Merge to main">
+      <bpmn:documentation>Branch protection: the ci workflow must pass and an approver other than the author must approve (compensating control R-1 where that is not possible).</bpmn:documentation>
+      <bpmn:incoming>Flow_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_16</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="EnvApprove" name="Approve deploy run (protected environment)">
+      <bpmn:documentation>The apply workflow runs in a protected environment with a required reviewer and no admin bypass.</bpmn:documentation>
+      <bpmn:incoming>Flow_16</bpmn:incoming>
+      <bpmn:outgoing>Flow_17</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Regenerate" name="Regenerate from main with pinned authztools">
+      <bpmn:documentation>Deployed configuration is always rebuilt from main by the pinned tool version, never taken from a branch, a CI artifact or a workstation. Its hash must equal the one CI verified for the merged commit.</bpmn:documentation>
+      <bpmn:incoming>Flow_17</bpmn:incoming>
+      <bpmn:outgoing>Flow_18</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Enforceable" name="Source enforces policy?">
+      <bpmn:incoming>Flow_18</bpmn:incoming>
+      <bpmn:outgoing>Flow_19</bpmn:outgoing>
+      <bpmn:outgoing>Flow_20</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ApplyT" name="Deploy native controls (terraform apply)">
+      <bpmn:documentation>The tenant deployer applies the generated grants; no human role can (SOD-1, SOD-5).</bpmn:documentation>
+      <bpmn:incoming>Flow_19</bpmn:incoming>
+      <bpmn:outgoing>Flow_21</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Legacy" name="Legacy: export actual entitlements">
+      <bpmn:documentation>The policy is not applied to the legacy system. Its current users, roles and permissions are exported (read-only) for comparison with the baseline.</bpmn:documentation>
+      <bpmn:incoming>Flow_20</bpmn:incoming>
+      <bpmn:outgoing>Flow_29</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Store" name="Enforce grants on every request">
+      <bpmn:documentation>The source authorizes each operation against the individual's role; applications pass the human's identity through (docs/roles.md section 6a).</bpmn:documentation>
+      <bpmn:incoming>Flow_21</bpmn:incoming>
+      <bpmn:outgoing>Flow_22</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Drift" name="authztools drift: live grants, or legacy entitlements vs baseline">
+      <bpmn:documentation>Enforcing sources: live grants compared with the plan. Legacy sources: exported entitlements compared with the baseline; every excess entitlement is a finding, and the evidence records that enforcement is compensated at the higher layers (workflow 2).</bpmn:documentation>
+      <bpmn:incoming>Flow_22</bpmn:incoming>
+      <bpmn:incoming>Flow_29</bpmn:incoming>
+      <bpmn:outgoing>Flow_23</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="NoDrift" name="Live matches plan?">
+      <bpmn:incoming>Flow_23</bpmn:incoming>
+      <bpmn:outgoing>Flow_24</bpmn:outgoing>
+      <bpmn:outgoing>Flow_25</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Alert" name="Alert and open incident; fix through a pull request">
+      <bpmn:documentation>Anything authztools did not generate is drift (CC7.2). The finding is part of the evidence.</bpmn:documentation>
+      <bpmn:incoming>Flow_24</bpmn:incoming>
+      <bpmn:outgoing>Flow_26</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Evidence" name="authztools evidence (new): signed audit trail bundle">
+      <bpmn:documentation>New authztools capability. Whenever a policy is transformed and deployed it writes a signed (cosign) evidence bundle: source policy and commit hashes; pull request and approvals; toolchain versions and digests; proof results and counterexamples; translation, soundness and untranslatable-rule reports; the access diff; the deploy run id and the deployer's role session (joinable to CloudTrail); and the post-deploy drift result. Extends the existing authztools report (JSON, SARIF, HTML), whose signing is planned. Supports CC6.1 to CC6.3, CC7.2 and CC8.1.</bpmn:documentation>
+      <bpmn:incoming>Flow_25</bpmn:incoming>
+      <bpmn:incoming>Flow_26</bpmn:incoming>
+      <bpmn:outgoing>Flow_27</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="StoreEvidence" name="Store evidence bundle (Object Lock)">
+      <bpmn:documentation>Written to an evidence prefix of the bootstrap log bucket, which survives every destroy. Only the deployer may add objects there; nobody but LogAdmin and BreakGlass may change or delete them (SOD-6).</bpmn:documentation>
+      <bpmn:incoming>Flow_27</bpmn:incoming>
+      <bpmn:outgoing>Flow_28</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="End" name="Foundation version published to workflow 2">
+      <bpmn:incoming>Flow_28</bpmn:incoming>
+      <bpmn:messageEventDefinition id="End_msg" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start" targetRef="Write" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Write" targetRef="OpenPR" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="OpenPR" targetRef="Lint" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Lint" targetRef="Verify" />
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Verify" targetRef="ProofsOK" />
+    <bpmn:sequenceFlow id="Flow_6" name="no" sourceRef="ProofsOK" targetRef="FixProof" />
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="FixProof" targetRef="Write" />
+    <bpmn:sequenceFlow id="Flow_8" name="yes" sourceRef="ProofsOK" targetRef="Translate" />
+    <bpmn:sequenceFlow id="Flow_9" sourceRef="Translate" targetRef="Sound" />
+    <bpmn:sequenceFlow id="Flow_10" sourceRef="Sound" targetRef="Diff" />
+    <bpmn:sequenceFlow id="Flow_11" sourceRef="Diff" targetRef="Review" />
+    <bpmn:sequenceFlow id="Flow_12" sourceRef="Review" targetRef="Approved" />
+    <bpmn:sequenceFlow id="Flow_13" name="no" sourceRef="Approved" targetRef="Revise" />
+    <bpmn:sequenceFlow id="Flow_14" sourceRef="Revise" targetRef="Write" />
+    <bpmn:sequenceFlow id="Flow_15" name="yes" sourceRef="Approved" targetRef="Merge" />
+    <bpmn:sequenceFlow id="Flow_16" sourceRef="Merge" targetRef="EnvApprove" />
+    <bpmn:sequenceFlow id="Flow_17" sourceRef="EnvApprove" targetRef="Regenerate" />
+    <bpmn:sequenceFlow id="Flow_18" sourceRef="Regenerate" targetRef="Enforceable" />
+    <bpmn:sequenceFlow id="Flow_19" name="yes" sourceRef="Enforceable" targetRef="ApplyT" />
+    <bpmn:sequenceFlow id="Flow_20" name="no" sourceRef="Enforceable" targetRef="Legacy" />
+    <bpmn:sequenceFlow id="Flow_21" sourceRef="ApplyT" targetRef="Store" />
+    <bpmn:sequenceFlow id="Flow_22" sourceRef="Store" targetRef="Drift" />
+    <bpmn:sequenceFlow id="Flow_23" sourceRef="Drift" targetRef="NoDrift" />
+    <bpmn:sequenceFlow id="Flow_24" name="no" sourceRef="NoDrift" targetRef="Alert" />
+    <bpmn:sequenceFlow id="Flow_25" name="yes" sourceRef="NoDrift" targetRef="Evidence" />
+    <bpmn:sequenceFlow id="Flow_26" sourceRef="Alert" targetRef="Evidence" />
+    <bpmn:sequenceFlow id="Flow_27" sourceRef="Evidence" targetRef="StoreEvidence" />
+    <bpmn:sequenceFlow id="Flow_28" sourceRef="StoreEvidence" targetRef="End" />
+    <bpmn:sequenceFlow id="Flow_29" sourceRef="Legacy" targetRef="Drift" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_foundation">
+    <bpmndi:BPMNPlane id="Plane_foundation" bpmnElement="Collaboration_foundation">
+      <bpmndi:BPMNShape id="Participant_foundation_di" bpmnElement="Participant_foundation" isHorizontal="true">
+        <dc:Bounds x="20" y="20" width="3990" height="960" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_author_di" bpmnElement="Lane_author" isHorizontal="true">
+        <dc:Bounds x="50" y="20" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_approver_di" bpmnElement="Lane_approver" isHorizontal="true">
+        <dc:Bounds x="50" y="180" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ci_di" bpmnElement="Lane_ci" isHorizontal="true">
+        <dc:Bounds x="50" y="340" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_apply_di" bpmnElement="Lane_apply" isHorizontal="true">
+        <dc:Bounds x="50" y="500" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_source_di" bpmnElement="Lane_source" isHorizontal="true">
+        <dc:Bounds x="50" y="660" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_audit_di" bpmnElement="Lane_audit" isHorizontal="true">
+        <dc:Bounds x="50" y="820" width="3960" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start">
+        <dc:Bounds x="147" y="82" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="115" y="122" width="100" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Write_di" bpmnElement="Write">
+        <dc:Bounds x="270" y="60" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="OpenPR_di" bpmnElement="OpenPR">
+        <dc:Bounds x="440" y="60" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lint_di" bpmnElement="Lint">
+        <dc:Bounds x="610" y="380" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Verify_di" bpmnElement="Verify">
+        <dc:Bounds x="780" y="380" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProofsOK_di" bpmnElement="ProofsOK">
+        <dc:Bounds x="990" y="395" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1044" y="375" width="80" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FixProof_di" bpmnElement="FixProof">
+        <dc:Bounds x="950" y="60" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Translate_di" bpmnElement="Translate">
+        <dc:Bounds x="1120" y="380" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sound_di" bpmnElement="Sound">
+        <dc:Bounds x="1290" y="380" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Diff_di" bpmnElement="Diff">
+        <dc:Bounds x="1460" y="380" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Review_di" bpmnElement="Review">
+        <dc:Bounds x="1630" y="220" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Approved_di" bpmnElement="Approved">
+        <dc:Bounds x="1840" y="235" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1894" y="215" width="80" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Revise_di" bpmnElement="Revise">
+        <dc:Bounds x="1800" y="60" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Merge_di" bpmnElement="Merge">
+        <dc:Bounds x="1970" y="60" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EnvApprove_di" bpmnElement="EnvApprove">
+        <dc:Bounds x="2140" y="220" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Regenerate_di" bpmnElement="Regenerate">
+        <dc:Bounds x="2310" y="540" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Enforceable_di" bpmnElement="Enforceable">
+        <dc:Bounds x="2520" y="555" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="2574" y="535" width="80" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ApplyT_di" bpmnElement="ApplyT">
+        <dc:Bounds x="2650" y="540" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Legacy_di" bpmnElement="Legacy">
+        <dc:Bounds x="2650" y="700" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Store_di" bpmnElement="Store">
+        <dc:Bounds x="2820" y="700" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Drift_di" bpmnElement="Drift">
+        <dc:Bounds x="2990" y="540" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NoDrift_di" bpmnElement="NoDrift">
+        <dc:Bounds x="3200" y="555" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="3254" y="535" width="80" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Alert_di" bpmnElement="Alert">
+        <dc:Bounds x="3330" y="540" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Evidence_di" bpmnElement="Evidence">
+        <dc:Bounds x="3500" y="540" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="StoreEvidence_di" bpmnElement="StoreEvidence">
+        <dc:Bounds x="3670" y="860" width="130" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_di" bpmnElement="End">
+        <dc:Bounds x="3887" y="882" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="3855" y="922" width="100" height="27" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1">
+        <di:waypoint x="183" y="100" />
+        <di:waypoint x="270" y="100" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2">
+        <di:waypoint x="400" y="100" />
+        <di:waypoint x="440" y="100" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_3_di" bpmnElement="Flow_3">
+        <di:waypoint x="570" y="100" />
+        <di:waypoint x="590" y="100" />
+        <di:waypoint x="590" y="420" />
+        <di:waypoint x="610" y="420" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_4_di" bpmnElement="Flow_4">
+        <di:waypoint x="740" y="420" />
+        <di:waypoint x="780" y="420" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_5_di" bpmnElement="Flow_5">
+        <di:waypoint x="910" y="420" />
+        <di:waypoint x="990" y="420" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_6_di" bpmnElement="Flow_6">
+        <di:waypoint x="1015" y="395" />
+        <di:waypoint x="1015" y="140" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1021" y="260.5" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_7_di" bpmnElement="Flow_7">
+        <di:waypoint x="1015" y="140" />
+        <di:waypoint x="1015" y="172" />
+        <di:waypoint x="335" y="172" />
+        <di:waypoint x="335" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_8_di" bpmnElement="Flow_8">
+        <di:waypoint x="1040" y="420" />
+        <di:waypoint x="1120" y="420" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1070" y="402" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_9_di" bpmnElement="Flow_9">
+        <di:waypoint x="1250" y="420" />
+        <di:waypoint x="1290" y="420" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_10_di" bpmnElement="Flow_10">
+        <di:waypoint x="1420" y="420" />
+        <di:waypoint x="1460" y="420" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_11_di" bpmnElement="Flow_11">
+        <di:waypoint x="1590" y="420" />
+        <di:waypoint x="1610" y="420" />
+        <di:waypoint x="1610" y="260" />
+        <di:waypoint x="1630" y="260" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_12_di" bpmnElement="Flow_12">
+        <di:waypoint x="1760" y="260" />
+        <di:waypoint x="1840" y="260" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_13_di" bpmnElement="Flow_13">
+        <di:waypoint x="1865" y="235" />
+        <di:waypoint x="1865" y="140" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1871" y="180.5" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_14_di" bpmnElement="Flow_14">
+        <di:waypoint x="1865" y="140" />
+        <di:waypoint x="1865" y="162" />
+        <di:waypoint x="335" y="162" />
+        <di:waypoint x="335" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_15_di" bpmnElement="Flow_15">
+        <di:waypoint x="1890" y="260" />
+        <di:waypoint x="1910" y="260" />
+        <di:waypoint x="1910" y="100" />
+        <di:waypoint x="1970" y="100" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1890" y="242" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_16_di" bpmnElement="Flow_16">
+        <di:waypoint x="2100" y="100" />
+        <di:waypoint x="2120" y="100" />
+        <di:waypoint x="2120" y="260" />
+        <di:waypoint x="2140" y="260" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_17_di" bpmnElement="Flow_17">
+        <di:waypoint x="2270" y="260" />
+        <di:waypoint x="2290" y="260" />
+        <di:waypoint x="2290" y="580" />
+        <di:waypoint x="2310" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_18_di" bpmnElement="Flow_18">
+        <di:waypoint x="2440" y="580" />
+        <di:waypoint x="2520" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_19_di" bpmnElement="Flow_19">
+        <di:waypoint x="2570" y="580" />
+        <di:waypoint x="2650" y="580" />
+        <bpmndi:BPMNLabel><dc:Bounds x="2600" y="562" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_20_di" bpmnElement="Flow_20">
+        <di:waypoint x="2545" y="605" />
+        <di:waypoint x="2545" y="740" />
+        <di:waypoint x="2650" y="740" />
+        <bpmndi:BPMNLabel><dc:Bounds x="2551" y="665.5" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_21_di" bpmnElement="Flow_21">
+        <di:waypoint x="2780" y="580" />
+        <di:waypoint x="2800" y="580" />
+        <di:waypoint x="2800" y="740" />
+        <di:waypoint x="2820" y="740" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_22_di" bpmnElement="Flow_22">
+        <di:waypoint x="2950" y="740" />
+        <di:waypoint x="2970" y="740" />
+        <di:waypoint x="2970" y="580" />
+        <di:waypoint x="2990" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_23_di" bpmnElement="Flow_23">
+        <di:waypoint x="3120" y="580" />
+        <di:waypoint x="3200" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_24_di" bpmnElement="Flow_24">
+        <di:waypoint x="3250" y="580" />
+        <di:waypoint x="3330" y="580" />
+        <bpmndi:BPMNLabel><dc:Bounds x="3280" y="562" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_25_di" bpmnElement="Flow_25">
+        <di:waypoint x="3225" y="605" />
+        <di:waypoint x="3225" y="652" />
+        <di:waypoint x="3565" y="652" />
+        <di:waypoint x="3565" y="620" />
+        <bpmndi:BPMNLabel><dc:Bounds x="3231" y="621.5" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_26_di" bpmnElement="Flow_26">
+        <di:waypoint x="3460" y="580" />
+        <di:waypoint x="3500" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_27_di" bpmnElement="Flow_27">
+        <di:waypoint x="3630" y="580" />
+        <di:waypoint x="3650" y="580" />
+        <di:waypoint x="3650" y="900" />
+        <di:waypoint x="3670" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_28_di" bpmnElement="Flow_28">
+        <di:waypoint x="3800" y="900" />
+        <di:waypoint x="3887" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_29_di" bpmnElement="Flow_29">
+        <di:waypoint x="2715" y="780" />
+        <di:waypoint x="2715" y="812" />
+        <di:waypoint x="3055" y="812" />
+        <di:waypoint x="3055" y="620" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

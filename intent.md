@@ -201,13 +201,15 @@ bootstrap/           # Terraform stack run by the bootstrap workflow
 
 ### 6e. GitHub Actions workflows
 
-There are exactly three workflows. All are started by hand
-(`workflow_dispatch`); none runs on a schedule, a push or a pull request.
+There are exactly four workflows. **ci** runs on every pull request; the
+other three are started by hand (`workflow_dispatch`). None runs on a
+schedule or a push.
 
 | Workflow | What it does | Lifetime of what it creates |
 |----------|--------------|-----------------------------|
+| **ci** | On each pull request, with no AWS credentials: validates foundation policies, builds derived policies from them, and runs `authztools` lint, verify, translate, soundness check and access diff, plus `dpspec` lint and test. Posts the access diff to the pull request; a failure blocks the merge. See [docs/bpmn](docs/bpmn/README.md) | Creates nothing in AWS |
 | **bootstrap** | Provisions the IAM roles and any other resources the other two workflows need, limited to resources with no ongoing cost (or negligible cost, such as an almost empty state bucket) | Long-lived: kept between sessions, not touched by destroy |
-| **apply** | Deploys the platform stack, then each tenant stack, then loads synthetic data and runs dbt | Ephemeral: only while a session needs it |
+| **apply** | Deploys the platform stack, then each tenant stack, then loads synthetic data and runs dbt. Policies are regenerated from `main` by the pinned `authztools`: foundation policies are deployed to their sources first, then derived policies to the higher layers, each followed by a drift check and an `authztools` evidence bundle | Ephemeral: only while a session needs it |
 | **destroy** | Destroys every tenant stack, then the platform stack, then checks that no billable resources remain | Leaves only bootstrap resources |
 
 Candidate bootstrap resources:
